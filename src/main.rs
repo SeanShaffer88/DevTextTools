@@ -3,6 +3,8 @@
 //! operation registry, dispatched identically here, so there are no
 //! GUI-only features.
 
+use devtexttools::ops::{run_pipeline, sensitive_tool_id};
+use devtexttools::project_replace::{preview, replace_text, RepHits};
 use devtexttools::{all_ops, fmt_clock, paths, run_op, Op};
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -666,101 +668,6 @@ enum View {
 }
 
 /// Project find & replace results: (file, match count, sample lines).
-type RepHits = Vec<(std::path::PathBuf, usize, Vec<(usize, String)>)>;
-const REPLACE_MAX_FILES: usize = 5000;
-const REPLACE_MAX_DIRS: usize = 10000;
-const REPLACE_MAX_TOTAL_BYTES: u64 = 100_000_000;
-
-/// Tools whose input, parameter, or output can reasonably contain
-/// credentials or bearer tokens. Their tab state and run history stay local
-/// to memory and are never serialized.
-fn sensitive_tool_id(id: &str) -> bool {
-    matches!(
-        id,
-        "gen-password"
-            | "gen-password-strength"
-            | "gen-random-string"
-            | "hash-hmac-sha256"
-            | "dev-jwt-build"
-            | "dev-jwt-decode"
-            | "dev-curl"
-            | "dev-env-to-json"
-            | "dev-json-to-env"
-            | "dev-env-sort"
-            | "dev-env-diff"
-            | "dev-env-merge"
-    )
-}
-
-/// Enumerate bounded, in-root regular files for Project Replace. Symlinks and
-/// reparse-point escapes are ignored; canonical directory tracking blocks
-/// cycles even when the platform reports a junction as a directory.
-fn replace_scan_files(root: &std::path::Path) -> Result<(Vec<std::path::PathBuf>, bool), String> {
-    let canonical_root = root
-        .canonicalize()
-        .map_err(|e| format!("Could not resolve the selected folder: {e}"))?;
-    let mut files = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    let mut visited = std::collections::HashSet::new();
-    let mut truncated = false;
-    let mut total_bytes = 0u64;
-
-    'walk: while let Some(dir) = stack.pop() {
-        if visited.len() >= REPLACE_MAX_DIRS {
-            truncated = true;
-            break;
-        }
-        let Ok(canonical_dir) = dir.canonicalize() else {
-            continue;
-        };
-        if !canonical_dir.starts_with(&canonical_root) || !visited.insert(canonical_dir) {
-            continue;
-        }
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_symlink() {
-                continue;
-            }
-            if file_type.is_dir() {
-                if !matches!(name.as_str(), ".git" | "target" | "node_modules") {
-                    stack.push(path);
-                }
-                continue;
-            }
-            let Ok(canonical_path) = path.canonicalize() else {
-                continue;
-            };
-            if !canonical_path.starts_with(&canonical_root) {
-                continue;
-            }
-            let Ok(metadata) = std::fs::metadata(&path) else {
-                continue;
-            };
-            if !metadata.is_file() || metadata.len() > 2_000_000 {
-                continue;
-            }
-            if total_bytes.saturating_add(metadata.len()) > REPLACE_MAX_TOTAL_BYTES {
-                truncated = true;
-                break 'walk;
-            }
-            if files.len() == REPLACE_MAX_FILES {
-                truncated = true;
-                break 'walk;
-            }
-            total_bytes += metadata.len();
-            files.push(path);
-        }
-    }
-    Ok((files, truncated))
-}
-
 /// One work tab in the Tools view: its own tool + input/parameter/output.
 #[derive(Clone, Default)]
 struct WorkTab {
@@ -2059,21 +1966,8 @@ impl App {
     }
 
     fn run_pipeline(&mut self) {
-        if self.pipe_steps.is_empty() {
-            self.pipe_output = "Add at least one step first.".into();
-            return;
-        }
-        let mut text = self.pipe_input.clone();
-        for (n, (id, param)) in self.pipe_steps.iter().enumerate() {
-            match run_op(id, &text, param) {
-                Ok(out) => text = out,
-                Err(e) => {
-                    self.pipe_output = format!("Step {} ({id}) failed: {e}", n + 1);
-                    return;
-                }
-            }
-        }
-        self.pipe_output = text;
+        self.pipe_output = run_pipeline(self.pipe_input.clone(), &self.pipe_steps, run_op)
+            .unwrap_or_else(|error| error);
     }
 
     fn pipelines_ui(&mut self, ui: &mut egui::Ui) {
@@ -2381,65 +2275,12 @@ impl App {
 
     /// Scan the replace folder and return hits plus an incomplete-scan flag.
     fn rep_scan(&self) -> Result<(RepHits, bool), String> {
-        let root = std::path::PathBuf::from(self.rep_folder.trim());
-        if !root.is_dir() {
-            return Err("Pick a folder first.".into());
-        }
-        if self.rep_find.is_empty() {
-            return Err("Type what to find.".into());
-        }
-        let re = if self.rep_regex {
-            Some(regex::Regex::new(&self.rep_find).map_err(|e| format!("Bad pattern: {e}"))?)
-        } else {
-            None
-        };
-        let exts: Vec<String> = self
-            .rep_exts
-            .split(',')
-            .map(|e| e.trim().trim_start_matches('.').to_lowercase())
-            .filter(|e| !e.is_empty())
-            .collect();
-        let (files, truncated) = replace_scan_files(&root)?;
-        let mut hits: RepHits = Vec::new();
-        for path in files {
-            if !exts.is_empty() {
-                let ext = path
-                    .extension()
-                    .map(|e| e.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                if !exts.contains(&ext) {
-                    continue;
-                }
-            }
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            if bytes.len() > 2_000_000 {
-                continue;
-            }
-            let Ok(text) = String::from_utf8(bytes) else {
-                continue;
-            };
-            let mut count = 0usize;
-            let mut samples: Vec<(usize, String)> = Vec::new();
-            for (ln, line) in text.lines().enumerate() {
-                let c = match &re {
-                    Some(re) => re.find_iter(line).count(),
-                    None => line.matches(self.rep_find.as_str()).count(),
-                };
-                if c > 0 {
-                    count += c;
-                    if samples.len() < 3 {
-                        samples.push((ln + 1, line.trim().chars().take(120).collect()));
-                    }
-                }
-            }
-            if count > 0 {
-                hits.push((path, count, samples));
-            }
-        }
-        hits.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok((hits, truncated))
+        preview(
+            std::path::Path::new(self.rep_folder.trim()),
+            &self.rep_find,
+            self.rep_regex,
+            &self.rep_exts,
+        )
     }
 
     fn replace_ui(&mut self, ui: &mut egui::Ui) {
@@ -2512,26 +2353,32 @@ impl App {
                 } else {
                     None
                 };
-                let (mut files, mut edits) = (0usize, 0usize);
-                for (path, count, _) in &self.rep_hits {
-                    if let Ok(text) = std::fs::read_to_string(path) {
-                        let new = match &re {
-                            Some(re) => re
-                                .replace_all(&text, self.rep_replace.as_str())
-                                .into_owned(),
-                            None => text.replace(self.rep_find.as_str(), &self.rep_replace),
-                        };
-                        if new != text && replace_write(path, &new) {
-                            files += 1;
-                            edits += count;
+                let (mut files, mut edits, mut failures) = (0usize, 0usize, 0usize);
+                for (path, _, _) in &self.rep_hits {
+                    let Ok(text) = std::fs::read_to_string(path) else {
+                        failures += 1;
+                        continue;
+                    };
+                    match replace_text(&text, &self.rep_find, &self.rep_replace, re.as_ref()) {
+                        Ok((new, count)) if new != text => {
+                            if replace_write(path, &new) {
+                                files += 1;
+                                edits += count;
+                            } else {
+                                failures += 1;
+                            }
                         }
+                        Ok(_) => {}
+                        Err(_) => failures += 1,
                     }
                 }
-                self.rep_note = if files > 0 {
-                    format!("Applied: {edits} replacement(s) in {files} file(s). Each original is kept beside it as a .bak file.")
-                } else {
-                    format!("Applied: {edits} replacement(s) in {files} file(s).")
-                };
+                self.rep_note = format!("Applied: {edits} replacement(s) in {files} file(s).");
+                if files > 0 {
+                    self.rep_note.push_str(" Each original is kept beside it as a .bak file.");
+                }
+                if failures > 0 {
+                    self.rep_note.push_str(&format!(" {failures} file(s) could not be replaced."));
+                }
                 self.rep_hits.clear();
             }
         });
@@ -3483,38 +3330,6 @@ mod tests {
         assert!(restored[0].input.is_empty());
         assert!(restored[0].param.is_empty());
         assert!(restored[0].output.is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn replace_scan_skips_symlinks_and_stays_within_selected_folder() {
-        use std::os::unix::fs::symlink;
-
-        let root = std::env::temp_dir().join(format!("devtext-replace-{}", std::process::id()));
-        let outside = root.with_extension("outside");
-        let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_dir_all(&outside);
-        std::fs::create_dir_all(root.join("nested")).expect("create test root");
-        std::fs::create_dir_all(&outside).expect("create outside folder");
-        std::fs::write(root.join("inside.txt"), "inside").expect("write in-root file");
-        std::fs::write(root.join("nested/child.txt"), "child").expect("write nested file");
-        std::fs::write(outside.join("secret.txt"), "outside").expect("write outside file");
-        symlink(&outside, root.join("escape")).expect("create outside directory link");
-        symlink(&root, root.join("nested/back")).expect("create directory cycle");
-
-        let (files, truncated) = replace_scan_files(&root).expect("scan bounded test folder");
-        let paths: Vec<_> = files
-            .iter()
-            .filter_map(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .collect();
-        assert!(!truncated);
-        assert!(paths.iter().any(|name| name == "inside.txt"));
-        assert!(paths.iter().any(|name| name == "child.txt"));
-        assert!(paths.iter().all(|name| name != "secret.txt"));
-
-        std::fs::remove_dir_all(root).expect("remove test root");
-        std::fs::remove_dir_all(outside).expect("remove outside folder");
     }
 
     #[test]
