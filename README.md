@@ -143,6 +143,54 @@ The request accepts `tool` (or `id`), `input`, and optional `param` string field
 
 Maintenance commands are also available on the console CLI: `.\devtexttools-cli.exe --clean [--dry-run] [--silent]` and `.\devtexttools-cli.exe --uninstall`. They only touch DevTextTools' own data files and refuse while the window is open.
 
+Chain tools without opening the desktop app. Each step receives the previous step's output:
+
+```powershell
+'{"input":"hello","steps":[{"tool":"case-upper"},{"tool":"case-lower"}]}' | .\devtexttools-cli.exe pipeline --json
+```
+
+Preview file matches without writing anything. Add "regex": true to use a regular
+expression. To apply a replacement without editing the original, write a new copy:
+
+```powershell
+'{"find":"old name","extensions":"txt,md"}' | .\devtexttools-cli.exe replace-preview . --json
+```
+
+```powershell
+'{"find":"old name","replace":"new name"}' | .\devtexttools-cli.exe replace-copy original.txt revised.txt --json
+```
+
+The copy command reads UTF-8 files up to 2 MB and caps output at 8 MB. It accepts
+one source and one new output per invocation. The destination drive must
+support hard links (such as NTFS), and existing files are never overwritten.
+Batch in-place changes still require the desktop app.
+
+Use dev-regex-test or dev-jsonpath for the command-line equivalents of the regex
+tester and JSON explorer.
+
+### Use DevTextTools from an MCP client
+
+Point your client's local MCP settings at the same console executable, with
+`--mcp` as its only argument. No background service or network port is needed.
+
+```json
+{
+  "mcpServers": {
+    "devtexttools": {
+      "command": "C:\\Tools\\DevTextTools\\devtexttools-cli.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+The client can find text operations with `search_tools`, call one with
+`run_tool`, or chain them with `run_pipeline`. Each request and text
+result is limited to 4 MiB; pipelines allow up to 64 steps. File operations,
+cleanup, and tools frequently used with credentials remain command-line only.
+DevTextTools does not save requests, but your client may save the conversation.
+
+
 ## Build instructions (developers)
 
 - Needs a Rust toolchain (1.80+). Build and test: `cargo test --locked` (full suite — library + integration tests), then `cargo build --release --locked`.

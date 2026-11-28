@@ -60,6 +60,15 @@ pub fn run(args: &[String]) -> i32 {
             );
             0
         }
+        "--mcp" if args.len() == 1 && !json_output => {
+            match crate::mcp::serve(io::stdin().lock(), io::stdout().lock()) {
+                Ok(()) => 0,
+                Err(error) => emit_error(false, &format!("MCP stopped: {error}"), 1),
+            }
+        }
+        "--mcp" => emit_error(false, "Use --mcp by itself.", 2),
+        "pipeline" if args.len() == 1 => run_pipeline_request(json_output),
+        "pipeline" => emit_error(json_output, "Usage: devtexttools-cli pipeline [--json]", 2),
         "--request-json" => {
             if args.len() != 1 {
                 return emit_error(
@@ -106,6 +115,8 @@ pub fn run(args: &[String]) -> i32 {
                 None => emit_error(json_output, &format!("Unknown tool id '{id}'."), 1),
             }
         }
+        "replace-copy" => run_replace_copy(&args[1..], json_output),
+        "replace-preview" => run_replace_preview(&args[1..], json_output),
         "pdf-merge" => run_pdf_merge(&args[1..], json_output),
         "pdf-split" => run_pdf_split(&args[1..], json_output),
         "run" if args.len() > 1 => run_tool(&args[1], &args[2..], json_output),
@@ -133,18 +144,20 @@ fn split_json_flag(args: &[String]) -> (bool, Vec<String>) {
     (json_output, rest)
 }
 
+pub(crate) fn matching_tools<'a>(ops: &'a [Op], query: &str) -> impl Iterator<Item = &'a Op> {
+    let query = query.trim().to_lowercase();
+    ops.iter().filter(move |op| {
+        query.is_empty()
+            || op.id.to_lowercase().contains(&query)
+            || op.name.to_lowercase().contains(&query)
+            || op.category.to_lowercase().contains(&query)
+            || op.description.to_lowercase().contains(&query)
+    })
+}
+
 fn print_catalog(ops: &[Op], query: Option<&str>, json_output: bool) {
-    let query = query.unwrap_or_default().trim().to_lowercase();
-    let matches: Vec<&Op> = ops
-        .iter()
-        .filter(|op| {
-            query.is_empty()
-                || op.id.to_lowercase().contains(&query)
-                || op.name.to_lowercase().contains(&query)
-                || op.category.to_lowercase().contains(&query)
-                || op.description.to_lowercase().contains(&query)
-        })
-        .collect();
+    let query = query.unwrap_or_default().trim();
+    let matches: Vec<&Op> = matching_tools(ops, query).collect();
 
     if json_output {
         let tools: Vec<Value> = matches.iter().map(|op| tool_metadata(op)).collect();
@@ -164,7 +177,7 @@ fn print_catalog(ops: &[Op], query: Option<&str>, json_output: bool) {
     }
 }
 
-fn tool_metadata(op: &Op) -> Value {
+pub(crate) fn tool_metadata(op: &Op) -> Value {
     json!({
         "id": op.id,
         "name": op.name,
@@ -222,22 +235,24 @@ fn parse_request(text: &str) -> Result<ToolRequest, String> {
     let object = value
         .as_object()
         .ok_or_else(|| "Request must be a JSON object.".to_string())?;
-    let tool = object
-        .get("tool")
-        .or_else(|| object.get("id"))
-        .and_then(Value::as_str)
-        .filter(|tool| !tool.trim().is_empty())
-        .ok_or_else(|| "Request needs a non-empty string field named 'tool'.".to_string())?;
-    let input = request_text_field(object, "input")?;
-    let param = request_text_field(object, "param")?;
     Ok(ToolRequest {
-        tool: tool.trim().to_string(),
-        input,
-        param,
+        tool: request_tool_id(object)?.to_string(),
+        input: request_text_field(object, "input")?,
+        param: request_text_field(object, "param")?,
     })
 }
 
-fn request_text_field(
+pub(crate) fn request_tool_id(object: &serde_json::Map<String, Value>) -> Result<&str, String> {
+    object
+        .get("tool")
+        .or_else(|| object.get("id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| "Request needs a non-empty string field named 'tool'.".to_string())
+}
+
+pub(crate) fn request_text_field(
     object: &serde_json::Map<String, Value>,
     field: &str,
 ) -> Result<String, String> {
@@ -246,6 +261,58 @@ fn request_text_field(
         Some(Value::String(value)) => Ok(value.clone()),
         Some(_) => Err(format!("Request field '{field}' must be a string.")),
     }
+}
+
+fn run_pipeline_request(json_output: bool) -> i32 {
+    let mut text = String::new();
+    if let Err(error) = io::stdin().read_to_string(&mut text) {
+        return emit_error(json_output, &format!("Could not read request: {error}"), 2);
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return emit_error(json_output, "Invalid pipeline JSON.", 2);
+    };
+    let Some(request) = value.as_object() else {
+        return emit_error(json_output, "Request must be a JSON object.", 2);
+    };
+    let (input, steps) = match parse_pipeline(request) {
+        Ok(pipeline) => pipeline,
+        Err(error) => return emit_error(json_output, &error, 2),
+    };
+    match crate::ops::run_pipeline(input, &steps, run_op) {
+        Ok(output) => {
+            if json_output {
+                println!("{}", json!({"ok":true,"output":output}));
+            } else {
+                print!("{output}");
+            }
+            0
+        }
+        Err(error) => emit_error(json_output, &error, 1),
+    }
+}
+
+type PipelineSteps = Vec<(String, String)>;
+
+pub(crate) fn parse_pipeline(
+    request: &serde_json::Map<String, Value>,
+) -> Result<(String, PipelineSteps), String> {
+    let input = request_text_field(request, "input")?;
+    let steps = request
+        .get("steps")
+        .and_then(Value::as_array)
+        .filter(|steps| (1..=64).contains(&steps.len()))
+        .ok_or_else(|| "A pipeline must contain 1 to 64 steps.".to_string())?;
+    let steps = steps
+        .iter()
+        .map(|step| {
+            let step = step.as_object().ok_or("Every step must be an object.")?;
+            Ok((
+                request_tool_id(step)?.to_string(),
+                request_text_field(step, "param")?,
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    Ok((input, steps))
 }
 
 fn run_tool(id: &str, args: &[String], json_output: bool) -> i32 {
@@ -289,6 +356,134 @@ fn run_tool(id: &str, args: &[String], json_output: bool) -> i32 {
         }
         Err(error) => emit_error(false, &error, 1),
     }
+}
+
+fn run_replace_copy(args: &[String], json_output: bool) -> i32 {
+    let [source, dest] = args else {
+        return emit_error(
+            json_output,
+            "Usage: devtexttools-cli replace-copy <source> <new-file> [--json]",
+            2,
+        );
+    };
+    let mut text = String::new();
+    if let Err(error) = io::stdin().take(4_000_001).read_to_string(&mut text) {
+        return emit_error(json_output, &format!("Could not read request: {error}"), 2);
+    }
+    if text.len() > 4_000_000 {
+        return emit_error(json_output, "Request exceeds 4 MB.", 2);
+    }
+    let Ok(Value::Object(request)) = serde_json::from_str::<Value>(&text) else {
+        return emit_error(
+            json_output,
+            "Send search settings as a JSON object on stdin.",
+            2,
+        );
+    };
+    let (Some(find), Some(replacement)) = (
+        request
+            .get("find")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty()),
+        request.get("replace").and_then(Value::as_str),
+    ) else {
+        return emit_error(
+            json_output,
+            "'find' must be non-empty text and 'replace' must be text.",
+            2,
+        );
+    };
+    let regex = match request.get("regex") {
+        Some(Value::Bool(value)) => *value,
+        None => false,
+        _ => return emit_error(json_output, "'regex' must be true or false.", 2),
+    };
+    match crate::project_replace::replace_copy(
+        std::path::Path::new(source),
+        std::path::Path::new(dest),
+        find,
+        replacement,
+        regex,
+    ) {
+        Ok((matches, bytes_written)) => {
+            if json_output {
+                println!(
+                    "{}",
+                    json!({"ok":true,"replacements":matches,"bytes_written":bytes_written})
+                );
+            } else {
+                println!("Saved a new copy with {matches} replacement(s): {dest}");
+            }
+            0
+        }
+        Err(error) => emit_error(json_output, &error, 1),
+    }
+}
+
+fn run_replace_preview(args: &[String], json_output: bool) -> i32 {
+    let Some(folder) = args.first() else {
+        return emit_error(
+            json_output,
+            "Usage: devtexttools-cli replace-preview <folder> [--json]",
+            2,
+        );
+    };
+    if args.len() != 1 {
+        return emit_error(
+            json_output,
+            "Provide just the folder; send search settings as JSON on stdin.",
+            2,
+        );
+    }
+    let mut text = String::new();
+    if let Err(error) = io::stdin().read_to_string(&mut text) {
+        return emit_error(json_output, &format!("Could not read request: {error}"), 2);
+    }
+    let Ok(request) = serde_json::from_str::<Value>(&text) else {
+        return emit_error(json_output, "Invalid search JSON.", 2);
+    };
+    let Some(request) = request.as_object() else {
+        return emit_error(json_output, "Search settings must be an object.", 2);
+    };
+    let (Ok(find), Ok(extensions)) = (
+        request_text_field(request, "find"),
+        request_text_field(request, "extensions"),
+    ) else {
+        return emit_error(json_output, "'find' and 'extensions' must be text.", 2);
+    };
+    let regex = match request.get("regex") {
+        Some(Value::Bool(value)) => *value,
+        None => false,
+        _ => return emit_error(json_output, "'regex' must be true or false.", 2),
+    };
+    if find.is_empty() {
+        return emit_error(json_output, "Provide non-empty search text in 'find'.", 2);
+    }
+    let (hits, truncated) = match crate::project_replace::preview(
+        std::path::Path::new(folder),
+        &find,
+        regex,
+        &extensions,
+    ) {
+        Ok(result) => result,
+        Err(error) => return emit_error(json_output, &error, 1),
+    };
+    if json_output {
+        let hits: Vec<Value> = hits.iter().map(|(path, matches, samples)| json!({
+            "path": path.to_string_lossy(),
+            "matches": matches,
+            "samples": samples.iter().map(|(line, text)| json!({"line":line,"text":text})).collect::<Vec<_>>(),
+        })).collect();
+        println!("{}", json!({"ok":true,"truncated":truncated,"files":hits}));
+    } else {
+        for (path, matches, _) in hits {
+            println!("{}: {matches} match(es)", path.display());
+        }
+        if truncated {
+            eprintln!("Search limit reached; the preview is incomplete.");
+        }
+    }
+    0
 }
 
 fn run_pdf_merge(args: &[String], json_output: bool) -> i32 {
@@ -517,7 +712,11 @@ fn print_help() {
          --describe <tool-id> [--json]   show one tool's metadata\n\
          --protocol                     print the JSON request protocol\n\
          --request-json                 read one JSON request from stdin\n\
+         pipeline [--json]              read a pipeline request from stdin\n\
+         --mcp                          serve offline text tools for an MCP client\n\
          <tool-id> [--param <text>]      read tool input from stdin\n\
+         replace-copy <in> <new>        replace text in a new file using JSON on stdin\n\
+         replace-preview <folder>       preview file matches using JSON on stdin\n\
          pdf-merge <out.pdf> <...pdf>    merge PDF files\n\
          pdf-split <in.pdf> [folder]     split PDF pages into files\n\
          --clean [--dry-run|--silent]    remove the app's saved data\n\
