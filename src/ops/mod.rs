@@ -61,3 +61,39 @@ pub fn run_op(id: &str, input: &str, param: &str) -> Result<String, String> {
         )),
     }
 }
+
+/// Tools whose input, parameter, or output can reasonably contain
+/// credentials or bearer tokens. Their tab state and run history stay local
+/// to memory and are never serialized.
+pub fn sensitive_tool_id(id: &str) -> bool {
+    matches!(
+        id,
+        "gen-password"
+            | "gen-password-strength"
+            | "gen-random-string"
+            | "hash-hmac-sha256"
+            | "dev-jwt-build"
+            | "dev-jwt-decode"
+            | "dev-curl"
+            | "dev-env-to-json"
+            | "dev-json-to-env"
+            | "dev-env-sort"
+            | "dev-env-diff"
+            | "dev-env-merge"
+    )
+}
+
+pub fn run_pipeline(
+    mut text: String,
+    steps: &[(String, String)],
+    run: impl Fn(&str, &str, &str) -> Result<String, String>,
+) -> Result<String, String> {
+    if steps.is_empty() {
+        return Err("Add at least one step first.".into());
+    }
+    for (index, (id, param)) in steps.iter().enumerate() {
+        text = run(id, &text, param)
+            .map_err(|error| format!("Step {} ({id}) failed: {error}", index + 1))?;
+    }
+    Ok(text)
+}
