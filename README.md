@@ -1,5 +1,14 @@
 # DevTextTools
 
+Format, convert, and inspect text and common developer files in one offline Windows app.
+
+Download the Windows installer or portable ZIP. Start with a tool such as Format JSON instead of browsing the full catalog.
+
+[Downloads](https://github.com/SeanShaffer88/DevTextTools/releases)
+
+<details>
+<summary>Full guide and reference</summary>
+
 One offline Windows program that does what ten online tool sites do — text tools, developer tools, encoders, hashes, generators, converters and calculators — with no browser, no uploads, and no internet needed.
 
 ## TL;DR
@@ -222,3 +231,5 @@ DevTextTools does not save requests, but your client may save the conversation.
 ## License
 
 MIT — see [LICENSE](LICENSE). Copyright Sean Shaffer.
+
+</details>
