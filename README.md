@@ -2,12 +2,56 @@
 
 Format, convert, and inspect text and common developer files in one offline Windows app.
 
+**On this page:** [Start here](#start-here) · [Screenshots](#screenshots) · [Guide](#help-and-reference)
+
+## Start here
+
 Download the Windows installer or portable ZIP. Start with a tool such as Format JSON instead of browsing the full catalog.
 
 [Downloads](https://github.com/SeanShaffer88/DevTextTools/releases)
 
+## Requirements
+
+- Windows 11 x64 (the program itself is built and tested from source on Linux in development; the Windows build is produced by cross-compiling — see *Verified status*)
+- No internet, account, or install rights needed for the portable build
+
+## Screenshots
+
+![DevTextTools main window and tool list](docs/screenshots/main-window.png)
+
 <details>
-<summary>Full guide and reference</summary>
+<summary>More screenshots</summary>
+
+![DevTextTools: tools analyse](docs/screenshots/tools-analyse.png)
+
+![DevTextTools: tools case](docs/screenshots/tools-case.png)
+
+![DevTextTools: tools developer](docs/screenshots/tools-developer.png)
+
+![DevTextTools: tools encode](docs/screenshots/tools-encode.png)
+
+![DevTextTools: tools hash](docs/screenshots/tools-hash.png)
+
+![DevTextTools: tools lines](docs/screenshots/tools-lines.png)
+
+![DevTextTools: tools transform](docs/screenshots/tools-transform.png)
+
+![DevTextTools: view json tree](docs/screenshots/view-json-tree.png)
+
+![DevTextTools: view pipelines](docs/screenshots/view-pipelines.png)
+
+![DevTextTools: view regex lab](docs/screenshots/view-regex-lab.png)
+
+![DevTextTools: view replace](docs/screenshots/view-replace.png)
+
+![DevTextTools: view timers](docs/screenshots/view-timers.png)
+
+</details>
+
+## Help and reference
+
+<details>
+<summary>Usage and troubleshooting</summary>
 
 One offline Windows program that does what ten online tool sites do — text tools, developer tools, encoders, hashes, generators, converters and calculators — with no browser, no uploads, and no internet needed.
 
@@ -112,11 +156,6 @@ Paste JSON (or load it from the Tools tab) and browse it as a fold-out tree; eve
 
 Per-site coverage and honest gaps are in [docs/COVERAGE.md](docs/COVERAGE.md); planned additions in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Requirements
-
-- Windows 11 x64 (the program itself is built and tested from source on Linux in development; the Windows build is produced by cross-compiling — see *Verified status*)
-- No internet, account, or install rights needed for the portable build
-
 ## Install / setup
 
 1. Download the release for Windows: `DevTextTools-v{version}-x64-Setup.exe` (installer) or `DevTextTools-v{version}-x64-Portable.zip` (portable) — every release also carries `SHA256SUMS.txt` so you can verify the download. Full detail: [docs/INSTALL.md](docs/INSTALL.md).
@@ -129,6 +168,33 @@ Per-site coverage and honest gaps are in [docs/COVERAGE.md](docs/COVERAGE.md); p
 2. Paste/type your text in **Input**. If the tool shows a **Parameter** box, fill it using the format shown under it (multiple values are separated with `|||` — for example Find and Replace uses `find|||replace`).
 3. Press **Run tool** (or Ctrl+Enter). The answer appears in **Output**.
 4. **Copy output** copies it; **Output → Input** sends it into the next tool.
+
+## Security / privacy / data / network
+
+- DevTextTools makes **no network calls at all**. Text you paste — including passwords you check or hash — never leaves the PC.
+- The program writes only its own files, all in one place: a `data` folder beside the executable, holding your settings (favorites, recent tools, pipelines, snippets, saved patterns, history) and your **work session** — the open work tabs with their text, saved as you go and restored on the next launch, so a crash or power cut doesn't lose your work. Nothing is written anywhere else. (Releases before v0.8.0 kept settings in your local app-data folder instead; the first v0.8.0 run copies them into `data` and leaves the originals untouched — see `docs/MIGRATION.md`.)
+- Hash tools are checksums/fingerprints; MD5 and SHA-1 are labelled in-app as not safe for passwords or new security uses. The JWT decoder says plainly that decoding is not verification; the separate JWT builder signs with HS256 on your machine.
+
+## Limitations and known issues
+
+- Image, video and audio tools from those sites are **not** included (the program is text-first), and neither are most per-language code formatters — see `docs/COVERAGE.md` and `docs/ROADMAP.md`. PDFs are covered for info, text extraction, merge and split.
+- SQL and CSS formatting are *basic* (keyword/whitespace level), labelled as such in the app.
+- The password generator uses a time-seeded random generator; the in-app text itself recommends a password manager's generator for high-stakes secrets.
+- Watching other programs' clipboards system-wide is not included: the auto-run option covers text pasted *into* DevTextTools.
+
+## Verified status
+
+- Core library + all tools: **Partially Verified** — the full test suite passes in the development environment (40 tests at v0.6.1) and every tool is also exercised from the command line.
+- Windows `.exe`: **Verified on the author's machine** — every view (Tools across all categories, Timers, Pipelines, Regex Lab, Replace, JSON Tree) is shown in the real captures above, taken on the author's Windows PC at v0.6.1. The v0.7.0 Terminal restyle and the v0.7.1 refinements were confirmed running on the author's machine (full capture set, 2026-10-27); that check found the ribbon overflow fixed in v0.7.2. Fresh captures of the current build are to be added.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Copyright Sean Shaffer.
+
+</details>
+
+<details>
+<summary>Build, tests and automation</summary>
 
 ## Command line
 
@@ -199,7 +265,6 @@ result is limited to 4 MiB; pipelines allow up to 64 steps. File operations,
 cleanup, and tools frequently used with credentials remain command-line only.
 DevTextTools does not save requests, but your client may save the conversation.
 
-
 ## Build instructions (developers)
 
 - Needs a Rust toolchain (1.80+). Build and test: `cargo test --locked` (full suite — library + integration tests), then `cargo build --release --locked`.
@@ -209,27 +274,5 @@ DevTextTools does not save requests, but your client may save the conversation.
 ## Tests
 
 `cargo test --locked` runs the full suite: registry checks (every tool has a unique ID, 238 tools), known-answer tests (hash test vectors from the official RFCs, Roman numerals, base conversion, subnet math, JSON/CSV round trips, Morse, edit distance) and error-path tests (bad input must produce a plain-words error, never a crash or a fake answer).
-
-## Security / privacy / data / network
-
-- DevTextTools makes **no network calls at all**. Text you paste — including passwords you check or hash — never leaves the PC.
-- The program writes only its own files, all in one place: a `data` folder beside the executable, holding your settings (favorites, recent tools, pipelines, snippets, saved patterns, history) and your **work session** — the open work tabs with their text, saved as you go and restored on the next launch, so a crash or power cut doesn't lose your work. Nothing is written anywhere else. (Releases before v0.8.0 kept settings in your local app-data folder instead; the first v0.8.0 run copies them into `data` and leaves the originals untouched — see `docs/MIGRATION.md`.)
-- Hash tools are checksums/fingerprints; MD5 and SHA-1 are labelled in-app as not safe for passwords or new security uses. The JWT decoder says plainly that decoding is not verification; the separate JWT builder signs with HS256 on your machine.
-
-## Limitations and known issues
-
-- Image, video and audio tools from those sites are **not** included (the program is text-first), and neither are most per-language code formatters — see `docs/COVERAGE.md` and `docs/ROADMAP.md`. PDFs are covered for info, text extraction, merge and split.
-- SQL and CSS formatting are *basic* (keyword/whitespace level), labelled as such in the app.
-- The password generator uses a time-seeded random generator; the in-app text itself recommends a password manager's generator for high-stakes secrets.
-- Watching other programs' clipboards system-wide is not included: the auto-run option covers text pasted *into* DevTextTools.
-
-## Verified status
-
-- Core library + all tools: **Partially Verified** — the full test suite passes in the development environment (40 tests at v0.6.1) and every tool is also exercised from the command line.
-- Windows `.exe`: **Verified on the author's machine** — every view (Tools across all categories, Timers, Pipelines, Regex Lab, Replace, JSON Tree) is shown in the real captures above, taken on the author's Windows PC at v0.6.1. The v0.7.0 Terminal restyle and the v0.7.1 refinements were confirmed running on the author's machine (full capture set, 2026-10-27); that check found the ribbon overflow fixed in v0.7.2. Fresh captures of the current build are to be added.
-
-## License
-
-MIT — see [LICENSE](LICENSE). Copyright Sean Shaffer.
 
 </details>
