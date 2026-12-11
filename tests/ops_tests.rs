@@ -378,3 +378,109 @@ fn v0_3_files_and_pdf() {
     let sinfo = devtexttools::pdf::pdf_info(&s1.to_string_lossy()).unwrap();
     assert!(sinfo.contains("Pages: 1"), "{sinfo}");
 }
+
+#[test]
+fn roadmap_substitution_cipher() {
+    let key = "QWERTYUIOPASDFGHJKLZXCVBNM";
+    let coded = run_op("tx-substitution-encode", "HELLO", key).unwrap();
+    assert_eq!(coded, "ITSSG");
+    assert_eq!(
+        run_op("tx-substitution-decode", &coded, key).unwrap(),
+        "HELLO"
+    );
+    // Case is kept, non-letters pass through.
+    assert_eq!(
+        run_op("tx-substitution-encode", "Hello, World!", key).unwrap(),
+        "Itssg, Vgksr!"
+    );
+    // Bad keys are reported, not guessed.
+    assert!(run_op("tx-substitution-encode", "HELLO", "ABC").is_err());
+    assert!(run_op(
+        "tx-substitution-encode",
+        "HELLO",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAA"
+    )
+    .is_err());
+    // The keyword helper builds a full key that the cipher accepts.
+    let built = run_op("tx-substitution-key-from-keyword", "KEY", "").unwrap();
+    assert_eq!(built, "KEYABCDFGHIJLMNOPQRSTUVWXZ");
+    let round = run_op("tx-substitution-encode", "HELLO", &built).unwrap();
+    assert_eq!(
+        run_op("tx-substitution-decode", &round, &built).unwrap(),
+        "HELLO"
+    );
+}
+
+#[test]
+fn roadmap_calculators() {
+    let divider = run_op("calc-voltage-divider", "12|||1000|||2000", "").unwrap();
+    assert!(divider.contains("Output voltage: 8 volts"), "{divider}");
+    assert!(divider.contains("Current: 0.004 amps"), "{divider}");
+    assert!(run_op("calc-voltage-divider", "12|||0|||0", "").is_err());
+
+    let cone = run_op("calc-cone", "3|||4", "").unwrap();
+    assert!(cone.contains("Slant height: 5"), "{cone}");
+
+    let trap = run_op("calc-trapezoid", "4|||6|||3", "").unwrap();
+    assert_eq!(trap, "Area: 15");
+
+    let bx = run_op("calc-box", "2|||3|||4", "").unwrap();
+    assert!(bx.contains("Volume: 24"), "{bx}");
+    assert!(bx.contains("Surface area: 52"), "{bx}");
+
+    let slab = run_op("calc-concrete", "4|||3|||0.1", "").unwrap();
+    assert!(slab.contains("Volume: 1.2 cubic metres"), "{slab}");
+    assert!(slab.contains("Bags of 20 kg pre-mix to buy: 147"), "{slab}");
+    let slab40 = run_op("calc-concrete", "4|||3|||0.1", "40").unwrap();
+    assert!(
+        slab40.contains("Bags of 40 kg pre-mix to buy: 74"),
+        "{slab40}"
+    );
+    assert!(run_op("calc-concrete", "4|||0|||0.1", "").is_err());
+
+    let wall = run_op("calc-blocks", "10|||2.4", "").unwrap();
+    assert!(wall.contains("Blocks needed (exact): 300"), "{wall}");
+    assert!(
+        wall.contains("buy (10% added for cuts and breakage): 330"),
+        "{wall}"
+    );
+}
+
+#[test]
+fn roadmap_toml_peek() {
+    let toml = "title = \"demo\"\ncount = 3\n\n[owner]\nname = \"Sean\"\nactive = true\n\n[server]\nhost = \"localhost\"\nports = [8000, 8001]\n";
+    let peek = run_op("dev-toml-peek", toml, "").unwrap();
+    assert!(peek.contains("title: string"), "{peek}");
+    assert!(peek.contains("[owner]"), "{peek}");
+    assert!(peek.contains("name: string"), "{peek}");
+    assert!(peek.contains("ports: array of 2"), "{peek}");
+    assert!(run_op("dev-toml-peek", "not = [valid", "").is_err());
+}
+
+#[test]
+fn roadmap_file_hash_streams_sha512() {
+    let dir = std::env::temp_dir().join(format!("dtt-hash-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("sample.bin");
+    // Bigger than the 64 KiB read chunk, so the streaming path crosses chunks.
+    let data = vec![b'a'; 200_000];
+    std::fs::write(&file, &data).unwrap();
+    let out = run_op("file-hash", &file.to_string_lossy(), "").unwrap();
+    // Known-answer values for 200,000 x 'a' (the standard empty-style test
+    // vectors extended to this length; they cross the chunk boundary).
+    assert!(
+        out.contains("MD5: 561b1994f6baacd6e5eaf4baaa12849f"),
+        "{out}"
+    );
+    assert!(
+        out.contains("SHA-256: 2287d207f24a941ff3b56c04c8a25ad56b63e3023207b3bb5b4ac0c9869d74be"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "SHA-512: 2ed06b8d48b029c60ebcab0e319f9a2080f219b2da482d1376f24413f18f6ae5b938b4f39ea523852c4f51cdd4d3809f82ee960ec277de954e0736ae550c12ed"
+        ),
+        "{out}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

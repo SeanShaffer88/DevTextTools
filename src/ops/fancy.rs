@@ -163,6 +163,82 @@ fn vigenere(i: &str, p: &str, decode: bool) -> Result<String, String> {
     Ok(out)
 }
 
+/// Validate a substitution key: exactly the 26 letters A-Z, each once.
+/// Returns the key as an array indexed by plain letter (A = slot 0).
+fn substitution_key(p: &str) -> Result<[char; 26], String> {
+    let letters: Vec<char> = p
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if letters.len() != 26 {
+        return Err(
+            "Parameter must be the full key alphabet: all 26 letters A-Z, each exactly once".into(),
+        );
+    }
+    let mut key = ['A'; 26];
+    let mut seen = [false; 26];
+    for (slot, c) in letters.iter().enumerate() {
+        let idx = (*c as u32 - 'A' as u32) as usize;
+        if seen[idx] {
+            return Err(format!(
+                "The key alphabet uses '{c}' twice — each letter must appear exactly once"
+            ));
+        }
+        seen[idx] = true;
+        key[slot] = *c;
+    }
+    Ok(key)
+}
+
+fn substitution(i: &str, p: &str, decode: bool) -> Result<String, String> {
+    let key = substitution_key(p)?;
+    // map[cipher letter slot] = plain letter, for decoding.
+    let mut inverse = ['A'; 26];
+    for (slot, c) in key.iter().enumerate() {
+        inverse[(*c as u32 - 'A' as u32) as usize] =
+            char::from_u32('A' as u32 + slot as u32).unwrap_or('A');
+    }
+    let mut out = String::new();
+    for c in i.chars() {
+        if c.is_ascii_alphabetic() {
+            let idx = (c.to_ascii_uppercase() as u32 - 'A' as u32) as usize;
+            let mapped = if decode { inverse[idx] } else { key[idx] };
+            out.push(if c.is_ascii_lowercase() {
+                mapped.to_ascii_lowercase()
+            } else {
+                mapped
+            });
+        } else {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// Build a key alphabet from a keyword: the keyword's letters first (first
+/// use only), then the rest of the alphabet in order.
+fn key_from_keyword(i: &str) -> Result<String, String> {
+    let mut key: Vec<char> = Vec::new();
+    for c in i.chars().filter(|c| c.is_ascii_alphabetic()) {
+        let up = c.to_ascii_uppercase();
+        if !key.contains(&up) {
+            key.push(up);
+        }
+    }
+    if key.is_empty() {
+        return Err("Enter a keyword with at least one letter".into());
+    }
+    for n in 0..26u32 {
+        let c = char::from_u32('A' as u32 + n).unwrap_or('A');
+        if !key.contains(&c) {
+            key.push(c);
+        }
+    }
+    Ok(key.into_iter().collect())
+}
+
 pub fn ops() -> Vec<Op> {
     vec![
         op("fancy-bold", "Bold Text (Unicode)", "Fancy Text", "Convert letters/numbers to 𝗯𝗼𝗹𝗱 Unicode look-alikes. Note: this is styled characters, not real bold formatting — screen readers may read them oddly.", None, |i, _| styled(i, |c| block_map(c, 0x1D400, 0x1D41A, Some(0x1D7CE)))),
@@ -178,5 +254,8 @@ pub fn ops() -> Vec<Op> {
         op("fancy-underline", "Underlined Text (Unicode)", "Fancy Text", "Underline every character using a combining mark.", None, |i, _| combining(i, '\u{0332}')),
         op("tx-vigenere-encode", "Vigenère Cipher Encode", "Transform", "Encrypt with a key word: each letter is shifted by the repeating key. Parameter = key word.", Some("key word"), |i, p| vigenere(i, p, false)),
         op("tx-vigenere-decode", "Vigenère Cipher Decode", "Transform", "Decrypt Vigenère text with the same key word used to encrypt it.", Some("key word"), |i, p| vigenere(i, p, true)),
+        op("tx-substitution-encode", "Substitution Cipher Encode", "Transform", "Replace each letter using a key alphabet: A takes the key's 1st letter, B the 2nd, and so on. Parameter = the 26-letter key alphabet (build one with the Key From Keyword tool). Case is kept; other characters pass through.", Some("key alphabet, 26 letters"), |i, p| substitution(i, p, false)),
+        op("tx-substitution-decode", "Substitution Cipher Decode", "Transform", "Undo a substitution cipher with the same key alphabet used to encode it.", Some("key alphabet, 26 letters"), |i, p| substitution(i, p, true)),
+        op("tx-substitution-key-from-keyword", "Substitution Key From Keyword", "Transform", "Build a 26-letter key alphabet from a keyword: its letters first (no repeats), then the rest of the alphabet in order. Use the result as the Parameter of the substitution cipher tools.", None, |i, _| key_from_keyword(i)),
     ]
 }

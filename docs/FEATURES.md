@@ -1,6 +1,6 @@
 # Features
 
-DevTextTools is one offline Windows program holding **238 tools**, each usable in the window and on the command line through the same operation registry — there are no window-only tools.
+DevTextTools is one offline Windows program holding **248 tools**, each usable in the window and on the command line through the same operation registry — there are no window-only tools.
 
 ## The tools
 
@@ -8,15 +8,15 @@ Grouped in ten categories:
 
 - **Case** — UPPERCASE, lowercase, Title, Sentence, camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE, tOGGLE, aLtErNaTiNg
 - **Lines** — sort (A→Z, Z→A, by length, numeric), reverse, shuffle, dedupe (incl. ignore-case), remove empty lines, keep/remove lines containing…, prefix/suffix, line numbers, trim, wrap/unwrap, word sort/dedupe, line-ending tools
-- **Transform** — reverse text/words, repeat, strip spaces/punctuation/numbers/vowels/accents/HTML, slugify, ROT13, Caesar, Pig Latin, upside-down, leet, Morse, NATO alphabet, fancy Unicode styles
+- **Transform** — reverse text/words, repeat, strip spaces/punctuation/numbers/vowels/accents/HTML, slugify, ROT13, Caesar, Vigenère, substitution cipher (with a keyword key builder), Pig Latin, upside-down, leet, Morse, NATO alphabet, fancy Unicode styles
 - **Analyse** — counts + reading time, word & letter frequency, find & replace, grep, extract emails/URLs/numbers, text diff + unified-diff export, edit distance, log analyzer, stack trace cleaner
 - **Encode / Decode** — Base64 (+URL-safe), Base32, hex, binary, URL, HTML entities, Unicode escapes, code points, decimal bytes, quoted-printable, string escape/unescape, mojibake fixer, invisible character revealer
 - **Hash / Crypto** — MD5, SHA-1, SHA-256, SHA-384, SHA-512, all-at-once, CRC32, HMAC-SHA256 (MD5/SHA-1 labelled in-app as checksums only)
-- **Developer / Format** — JSON format/minify/validate/stats and conversions (CSV, YAML, query string, TOML, TypeScript types), XML format, SQL format (basic), CSS minify (basic), JWT decoder and JWT builder/signer (HS256), regex tester + explainer, cron explainer, URL parser, .env tools, UUID validator, JSONPath queries, JSON Schema check (basic), curl → code, JSON structural diff, mock-data generator, .gitignore generator, commit-message checker, changelog maker
+- **Developer / Format** — JSON format/minify/validate/stats and conversions (CSV, YAML, query string, TOML, TOML structure peek, TypeScript types), XML format, SQL format (basic), CSS minify (basic), JWT decoder and JWT builder/signer (HS256), regex tester + explainer, cron explainer, URL parser, .env tools, UUID validator, JSONPath queries, JSON Schema check (basic), curl → code, JSON structural diff, mock-data generator, .gitignore generator, commit-message checker, changelog maker
 - **Generators** — UUID/GUID, password (+ strength check), random string/number/color, Lorem Ipsum, dice, coin flip, random picker
 - **Converters** — number bases 2–36, Roman numerals, temperature, length, weight, area, volume, speed, time, data storage, pressure, energy, angle, Unix timestamp ↔ date, bytes, number → words, decimal → fraction, colour HEX↔RGB/HSL + palette tools, aspect ratio
-- **Calculators** — expression calculator, percentage + % change, statistics, average/median/sum, factorial, Fibonacci, GCD/LCM, primes, tip & split, BMI, age/date difference, IPv4 subnet, discount, loan/mortgage, compound interest
-- **Files & PDFs** — file hash/info, file ↔ Base64, PDF info, PDF text extraction, PDF merge and split
+- **Calculators** — expression calculator, percentage + % change, statistics, average/median/sum, factorial, Fibonacci, GCD/LCM, primes, tip & split, BMI, age/date difference, IPv4 subnet, discount, loan/mortgage, compound interest, geometry (circle, triangle, rectangle, sphere, cylinder, cone, trapezoid, box), Ohm's law, voltage divider, GPA, pace, concrete slab and block wall estimators
+- **Files & PDFs** — file hash/info (streaming hashes: MD5, SHA-1, SHA-256, SHA-512, CRC32), file ↔ Base64, PDF info, PDF text extraction, PDF merge and split; every tool also runs on files from the command line with `--in <file>` and `--out <file>`
 
 Per-site coverage and honest gaps: [COVERAGE.md](COVERAGE.md).
 

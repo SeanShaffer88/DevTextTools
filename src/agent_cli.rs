@@ -317,6 +317,8 @@ pub(crate) fn parse_pipeline(
 
 fn run_tool(id: &str, args: &[String], json_output: bool) -> i32 {
     let mut param = String::new();
+    let mut in_path: Option<String> = None;
+    let mut out_path: Option<String> = None;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -325,6 +327,20 @@ fn run_tool(id: &str, args: &[String], json_output: bool) -> i32 {
                     return emit_error(json_output, "--param needs a value.", 2);
                 };
                 param = value.clone();
+                index += 2;
+            }
+            "--in" => {
+                let Some(value) = args.get(index + 1) else {
+                    return emit_error(json_output, "--in needs a file path.", 2);
+                };
+                in_path = Some(value.clone());
+                index += 2;
+            }
+            "--out" => {
+                let Some(value) = args.get(index + 1) else {
+                    return emit_error(json_output, "--out needs a file path.", 2);
+                };
+                out_path = Some(value.clone());
                 index += 2;
             }
             other => {
@@ -337,17 +353,47 @@ fn run_tool(id: &str, args: &[String], json_output: bool) -> i32 {
         }
     }
 
+    // File mode: --in reads the tool input from a file instead of stdin, so
+    // every registered tool can run on a file. --out saves the result to a
+    // file (written atomically) instead of printing it.
     let mut input = String::new();
-    if let Err(error) = io::stdin().read_to_string(&mut input) {
+    if let Some(path) = &in_path {
+        match std::fs::read_to_string(path) {
+            Ok(text) => input = text,
+            Err(error) => {
+                return emit_error(
+                    json_output,
+                    &format!("Could not read input file '{path}': {error}"),
+                    2,
+                );
+            }
+        }
+    } else if let Err(error) = io::stdin().read_to_string(&mut input) {
         return emit_error(json_output, &format!("Could not read input: {error}"), 2);
     }
     match run_op(id, input.trim_end_matches(['\n', '\r']), &param) {
-        Ok(output) if json_output => {
-            println!("{}", json!({"ok": true, "tool": id, "output": output}));
-            0
-        }
         Ok(output) => {
-            println!("{output}");
+            if let Some(path) = &out_path {
+                let target = std::path::Path::new(path);
+                if let Err(error) = paths::atomic_write(target, output.as_bytes()) {
+                    return emit_error(
+                        json_output,
+                        &format!("Could not write output file '{path}': {error}"),
+                        2,
+                    );
+                }
+                if json_output {
+                    println!("{}", json!({"ok": true, "tool": id, "output_file": path}));
+                } else {
+                    println!("Wrote result to {path}");
+                }
+                return 0;
+            }
+            if json_output {
+                println!("{}", json!({"ok": true, "tool": id, "output": output}));
+            } else {
+                println!("{output}");
+            }
             0
         }
         Err(error) if json_output => {
@@ -714,7 +760,9 @@ fn print_help() {
          --request-json                 read one JSON request from stdin\n\
          pipeline [--json]              read a pipeline request from stdin\n\
          --mcp                          serve offline text tools for an MCP client\n\
-         <tool-id> [--param <text>]      read tool input from stdin\n\
+         <tool-id> [--param <text>] [--in <file>] [--out <file>]\n\
+         --in <file>                    read tool input from a file instead of stdin\n\
+         --out <file>                   save the tool result to a file instead of printing\n\
          replace-copy <in> <new>        replace text in a new file using JSON on stdin\n\
          replace-preview <folder>       preview file matches using JSON on stdin\n\
          pdf-merge <out.pdf> <...pdf>    merge PDF files\n\

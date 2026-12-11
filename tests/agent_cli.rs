@@ -245,3 +245,33 @@ fn replace_copy_uses_the_regex_captures_without_overwriting_a_path() {
     std::fs::remove_file(dest).expect("remove output");
     std::fs::remove_dir(root).expect("remove test folder");
 }
+
+#[test]
+fn file_mode_reads_input_from_a_file_and_writes_output_to_a_file() {
+    let dir = std::env::temp_dir().join(format!("dtt-cli-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input_path = dir.join("input.txt");
+    let output_path = dir.join("output.txt");
+    std::fs::write(&input_path, "hello file mode\n").unwrap();
+
+    let output = invoke(
+        &[
+            "case-upper",
+            "--in",
+            input_path.to_str().unwrap(),
+            "--out",
+            output_path.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert!(output.status.success());
+    let saved = std::fs::read_to_string(&output_path).unwrap();
+    assert_eq!(saved, "HELLO FILE MODE");
+
+    // A missing input file is a clean error, not a panic.
+    let missing = dir.join("nope.txt");
+    let output = invoke(&["case-upper", "--in", missing.to_str().unwrap()], "");
+    assert!(!output.status.success());
+
+    std::fs::remove_dir_all(&dir).ok();
+}

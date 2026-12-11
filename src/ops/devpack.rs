@@ -32,6 +32,7 @@ pub fn ops() -> Vec<Op> {
         op("dev-jsonpath", "JSONPath Query", "Developer / Format", "Pull values out of JSON with a path like $.store.book[0].title. Supports .key, ['key'], [n], [*] wildcards and ..key (find a key anywhere).", Some("JSONPath, e.g. $.store.book[0].title"), jsonpath_query),
         op("dev-json-schema", "JSON Schema Check (basic)", "Developer / Format", "Check JSON data (Input) against a JSON Schema (Parameter). Basic subset only: type, required, properties, items, enum, minimum/maximum, minLength/maxLength, minItems/maxItems. Unsupported keywords are ignored.", Some("JSON Schema"), json_schema_check),
         op("dev-toml-to-json", "TOML → JSON (basic)", "Developer / Format", "Convert TOML to JSON. Basic subset: comments, key = value (strings, numbers, booleans, arrays), [table] and [a.b] headers, [[array]] tables. No datetimes, inline tables or multiline strings.", None, toml_to_json),
+        op("dev-toml-peek", "TOML Peek (structure summary)", "Developer / Format", "Show the shape of a TOML file without converting it: every table, its keys, and the type of each value. Same basic subset as TOML → JSON. Use it to see what a config file holds before you change it.", None, toml_peek),
         op("dev-json-to-toml", "JSON → TOML", "Developer / Format", "Convert a JSON object to TOML: plain values first, then nested objects as [tables] and arrays of objects as [[tables]].", None, json_to_toml),
         op("dev-json-to-ts", "JSON → TypeScript Types", "Developer / Format", "Work out TypeScript types from example JSON: the root object becomes an interface, and arrays of objects merge their keys (a key missing from some items becomes optional).", None, json_to_typescript),
         op("dev-curl", "curl → Code", "Developer / Format", "Turn a curl command into Python (requests) and JavaScript (fetch) code. Handles the URL, -X, -H, -d, -u and -b; other flags are skipped.", None, curl_to_code),
@@ -870,6 +871,86 @@ fn toml_to_json(input: &str, _param: &str) -> Result<String, String> {
         }
     }
     serde_json::to_string_pretty(&Value::Object(root)).map_err(|e| e.to_string())
+}
+
+fn toml_peek(input: &str, _param: &str) -> Result<String, String> {
+    let json = toml_to_json(input, "")?;
+    let value: Value =
+        serde_json::from_str(&json).map_err(|e| format!("Could not read the TOML: {e}"))?;
+    let mut lines: Vec<String> = Vec::new();
+    let (mut tables, mut keys) = (0usize, 0usize);
+    peek_value(&value, "", &mut lines, &mut tables, &mut keys);
+    if keys == 0 {
+        return Ok("The file holds no keys.".into());
+    }
+    Ok(format!(
+        "Tables: {tables}\nKeys: {keys}\n\n{}",
+        lines.join("\n")
+    ))
+}
+
+fn peek_type(v: &Value) -> String {
+    match v {
+        Value::Null => "null".into(),
+        Value::Bool(_) => "boolean".into(),
+        Value::Number(_) => "number".into(),
+        Value::String(_) => "string".into(),
+        Value::Array(items) => format!("array of {}", items.len()),
+        Value::Object(_) => "table".into(),
+    }
+}
+
+/// Append one line per key, walking tables depth-first. Array-of-table items
+/// are summarised once, from the first item, so big files stay readable.
+fn peek_value(
+    v: &Value,
+    path: &str,
+    lines: &mut Vec<String>,
+    tables: &mut usize,
+    keys: &mut usize,
+) {
+    let Value::Object(map) = v else { return };
+    if !path.is_empty() {
+        *tables += 1;
+        lines.push(format!("[{path}]"));
+    }
+    // Plain keys first, then tables, so a key never appears to belong to the
+    // table printed before it.
+    for pass in 0..2 {
+        for (k, val) in map {
+            let full = if path.is_empty() {
+                k.clone()
+            } else {
+                format!("{path}.{k}")
+            };
+            match val {
+                Value::Object(_) => {
+                    if pass == 1 {
+                        peek_value(val, &full, lines, tables, keys);
+                    }
+                }
+                Value::Array(items) => {
+                    if pass == 0 {
+                        *keys += 1;
+                        lines.push(format!("  {k}: {}", peek_type(val)));
+                    }
+                    if pass == 1 {
+                        if let Some(first) = items.first() {
+                            if first.is_object() {
+                                peek_value(first, &full, lines, tables, keys);
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if pass == 0 {
+                        *keys += 1;
+                        lines.push(format!("  {k}: {}", peek_type(val)));
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

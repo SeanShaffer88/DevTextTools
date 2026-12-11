@@ -61,7 +61,7 @@ Imagine you keep visiting ten different websites whenever you need to fix up som
 
 ## Key features
 
-- **238 tools in one window**, grouped as: Case, Lines, Transform, Analyse, Encode / Decode, Developer / Format, Hash / Crypto, Generators, Converters, Calculators
+- **248 tools in one window**, grouped as: Case, Lines, Transform, Analyse, Encode / Decode, Developer / Format, Hash / Crypto, Generators, Converters, Calculators
 - **Search box** — type part of a tool's name or what it does ("json", "sort", "sha", "roman", "subnet") and the list filters instantly
 - **Chain tools** — "Output → Input" feeds one tool's result into the next, like the multi-step pipelines on the tool sites
 - **Built for developers** — star your daily tools into a ★ Favorites tab (a ◷ Recent tab tracks your last 10 runs), press **Ctrl+K** to jump to any tool by keyboard, drag & drop files straight onto the window (a dropped PDF shows its info), chain tools into saved **Pipelines**, and test patterns live in the **Regex Lab** with matches highlighted as you type. Favorites, recents and pipelines are remembered between sessions
@@ -273,6 +273,6 @@ DevTextTools does not save requests, but your client may save the conversation.
 
 ## Tests
 
-`cargo test --locked` runs the full suite: registry checks (every tool has a unique ID, 238 tools), known-answer tests (hash test vectors from the official RFCs, Roman numerals, base conversion, subnet math, JSON/CSV round trips, Morse, edit distance) and error-path tests (bad input must produce a plain-words error, never a crash or a fake answer).
+`cargo test --locked` runs the full suite: registry checks (every tool has a unique ID, 248 tools), known-answer tests (hash test vectors from the official RFCs, Roman numerals, base conversion, subnet math, JSON/CSV round trips, Morse, edit distance) and error-path tests (bad input must produce a plain-words error, never a crash or a fake answer).
 
 </details>

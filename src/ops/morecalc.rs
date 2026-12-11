@@ -38,6 +38,12 @@ pub fn ops() -> Vec<Op> {
         op("calc-quadratic", "Quadratic Solver", "Calculators", "Solve a·x² + b·x + c = 0. Input = a|||b|||c.", None, |i, _| quadratic(i)),
         op("calc-two-points", "Two Points: Slope / Distance / Midpoint", "Calculators", "Input = x1|||y1|||x2|||y2.", None, |i, _| { let v = parts(i, 4, "x1|||y1|||x2|||y2")?; let (x1, y1, x2, y2) = (v[0], v[1], v[2], v[3]); let slope = if (x2 - x1).abs() < f64::EPSILON { "undefined (vertical line)".to_string() } else { trim_num((y2 - y1) / (x2 - x1)) }; Ok(format!("Slope: {slope}\nDistance: {}\nMidpoint: ({}, {})", trim_num(((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()), trim_num((x1 + x2) / 2.0), trim_num((y1 + y2) / 2.0))) }),
         op("calc-ohms", "Ohm's Law Calculator", "Calculators", "Give any two of V=, I=, R=, P= as input like V=12|||R=4 — the other two are calculated. (V=volts, I=amps, R=ohms, P=watts)", None, |i, _| ohms(i)),
+        op("calc-voltage-divider", "Voltage Divider Calculator", "Calculators", "Input = input volts|||R1 (top resistor, ohms)|||R2 (bottom resistor, ohms). Reports the output voltage at the middle point, the current through both resistors, and the power each one uses.", None, |i, _| voltage_divider(i)),
+        op("calc-cone", "Cone Calculator", "Calculators", "Input = radius|||height. Volume, slant height, and surface area.", None, |i, _| { let v = parts(i, 2, "radius|||height")?; let (r, h) = (v[0], v[1]); if r < 0.0 || h < 0.0 { return Err("Radius and height cannot be negative".into()); } let slant = (r * r + h * h).sqrt(); Ok(format!("Volume: {}\nSlant height: {}\nSurface area: {}", trim_num(std::f64::consts::PI * r * r * h / 3.0), trim_num(slant), trim_num(std::f64::consts::PI * r * (r + slant)))) }),
+        op("calc-trapezoid", "Trapezoid Area", "Calculators", "Input = long side|||short side|||height (distance between the two parallel sides).", None, |i, _| { let v = parts(i, 3, "long side|||short side|||height")?; if v.iter().any(|x| *x < 0.0) { return Err("Sides and height cannot be negative".into()); } Ok(format!("Area: {}", trim_num((v[0] + v[1]) / 2.0 * v[2]))) }),
+        op("calc-box", "Box (Cuboid) Calculator", "Calculators", "Input = length|||width|||height. Volume and total surface area.", None, |i, _| { let v = parts(i, 3, "length|||width|||height")?; if v.iter().any(|x| *x < 0.0) { return Err("Sides cannot be negative".into()); } let (l, w, h) = (v[0], v[1], v[2]); Ok(format!("Volume: {}\nSurface area: {}", trim_num(l * w * h), trim_num(2.0 * (l * w + l * h + w * h)))) }),
+        op("calc-concrete", "Concrete Slab Estimator", "Calculators", "Input = slab length|||width|||thickness, all in metres. Parameter = pre-mix bag size in kg (20, 25 or 40; blank = 20). Reports the volume and how many bags to buy, with 10% added for waste and uneven ground. A general estimate — check bag yield on the bag itself.", Some("bag size kg (blank = 20)"), concrete),
+        op("calc-blocks", "Concrete Block Wall Estimator", "Calculators", "Input = wall length|||wall height, in metres. Counts standard 390 x 190 mm blocks laid with 10 mm mortar joints (each block covers 0.4 x 0.2 m of wall), with 10% added for cuts and breakage. A general estimate.", None, |i, _| blocks(i)),
         op("calc-gpa", "GPA Calculator", "Calculators", "One course per line as grade|||credits, e.g. A|||3 or B+|||4. Letter scale A=4.0, A-=3.7, B+=3.3, B=3.0, B-=2.7, C+=2.3, C=2.0, C-=1.7, D+=1.3, D=1.0, F=0.", None, |i, _| gpa(i)),
         op("calc-pace", "Running Pace Calculator", "Calculators", "Input = finishing time as mm:ss or hh:mm:ss. Parameter = distance (in km, or add |||mi for miles).", Some("distance|||unit (km or mi)"), pace),
         op("calc-bmr", "BMR & Daily Calories (TDEE)", "Calculators", "Input = weight in kg. Parameter = sex (m/f) ||| age ||| height in cm ||| activity level: sedentary, light, moderate, active, athlete. Uses the Mifflin-St Jeor formula — a general estimate, not medical advice.", Some("m|||30|||175|||moderate"), bmr),
@@ -158,6 +164,72 @@ fn ohms(i: &str) -> Result<String, String> {
         return Err("Those values lead to a division by zero".into());
     }
     Ok(format!("V (voltage) = {} volts\nI (current) = {} amps\nR (resistance) = {} ohms\nP (power) = {} watts", trim_num(v), trim_num(cur), trim_num(r), trim_num(p)))
+}
+fn voltage_divider(i: &str) -> Result<String, String> {
+    let v = parts(i, 3, "input volts|||R1|||R2")?;
+    let (vin, r1, r2) = (v[0], v[1], v[2]);
+    if r1 < 0.0 || r2 < 0.0 || (r1 + r2) == 0.0 {
+        return Err("Resistors must be zero or more, and not both zero".into());
+    }
+    let vout = vin * r2 / (r1 + r2);
+    let current = vin / (r1 + r2);
+    Ok(format!(
+        "Output voltage: {} volts\nCurrent: {} amps\nPower in R1: {} watts\nPower in R2: {} watts",
+        trim_num(vout),
+        trim_num(current),
+        trim_num(current * current * r1),
+        trim_num(current * current * r2)
+    ))
+}
+/// Pre-mix yield used by common bag labels: about 0.00045 cubic metres per
+/// kilogram of dry mix (a 20 kg bag makes roughly 0.009 cubic metres).
+const CONCRETE_YIELD_PER_KG: f64 = 0.000_45;
+fn concrete(i: &str, p: &str) -> Result<String, String> {
+    let v = parts(i, 3, "length m|||width m|||thickness m")?;
+    let (l, w, t) = (v[0], v[1], v[2]);
+    if l <= 0.0 || w <= 0.0 || t <= 0.0 {
+        return Err("Length, width and thickness must all be positive".into());
+    }
+    let bag_kg = if p.trim().is_empty() {
+        20.0
+    } else {
+        parse_f64(p, "bag size kg")?
+    };
+    if bag_kg <= 0.0 {
+        return Err("Bag size must be positive".into());
+    }
+    let volume = l * w * t;
+    let with_waste = volume * 1.10;
+    let bags = (with_waste / (bag_kg * CONCRETE_YIELD_PER_KG)).ceil();
+    Ok(format!(
+        "Volume: {} cubic metres ({} cubic yards)\nWith 10% waste: {} cubic metres\nBags of {} kg pre-mix to buy: {}",
+        trim_num(volume),
+        trim_num(volume * 1.30795),
+        trim_num(with_waste),
+        trim_num(bag_kg),
+        trim_num(bags)
+    ))
+}
+fn blocks(i: &str) -> Result<String, String> {
+    let v = parts(i, 2, "wall length m|||wall height m")?;
+    let (l, h) = (v[0], v[1]);
+    if l <= 0.0 || h <= 0.0 {
+        return Err("Wall length and height must be positive".into());
+    }
+    // One block plus its mortar joint covers 0.4 m x 0.2 m of wall face.
+    // Count whole blocks per row and whole courses, the way a wall is laid.
+    let per_row = (l / 0.4).ceil();
+    let courses = (h / 0.2).ceil();
+    let exact = per_row * courses;
+    // 10% extra, with a small tolerance so an exact tenth is not rounded up
+    // by float error.
+    let buy = (exact * 11.0 / 10.0 - 1e-9).ceil();
+    Ok(format!(
+        "Wall area: {} square metres\nBlocks needed (exact): {}\nBlocks to buy (10% added for cuts and breakage): {}",
+        trim_num(l * h),
+        trim_num(exact),
+        trim_num(buy)
+    ))
 }
 fn gpa(i: &str) -> Result<String, String> {
     let grade_pts = |g: &str| -> Option<f64> {
