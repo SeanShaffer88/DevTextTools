@@ -4,7 +4,7 @@ Researched 2026-10-25 by fetching each site's home / tools index page.
 Counts below are what was *verified from page text*, not the sites' own
 marketing claims (noted where they differ).
 
-| Site | Verified on its pages | DevTextTools v0.1.0 coverage |
+| Site | Verified on its pages | DevTextTools coverage (initial v0.1.0 audit) |
 |---|---|---|
 | onlinetexttools.com | ~106 text tools | Case, lines, transform, encode family (Base64/32, hex, binary, Morse, ROT/Caesar), counts, find/replace, extract — covered |
 | computerhope.com/text-tool | 1 page, ~40 options (remove/replace classes of characters/lines) | Covered via Lines + Transform + Find & Replace tools |

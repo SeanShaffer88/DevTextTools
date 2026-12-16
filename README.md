@@ -6,7 +6,7 @@ Format, convert, and inspect text and common developer files in one offline Wind
 
 ## Start here
 
-Download the Windows installer or portable ZIP. Start with a tool such as Format JSON instead of browsing the full catalog.
+Download the Windows installer or portable ZIP. The app opens with Format JSON selected, so you can start immediately instead of browsing the full catalog.
 
 [Downloads](https://github.com/SeanShaffer88/DevTextTools/releases)
 
