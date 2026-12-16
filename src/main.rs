@@ -772,6 +772,7 @@ impl Default for App {
         let ops = all_ops();
         let settings = load_settings(&ops);
         let purge_sensitive_history = settings.purged_sensitive_history;
+        let initial_tool = ops.iter().position(|op| op.id == "dev-json-pretty");
         let history: Vec<HistEntry> = settings
             .history
             .iter()
@@ -822,14 +823,14 @@ impl Default for App {
             lab_text: String::new(),
             lab_icase: false,
             tabs: vec![WorkTab {
-                tool: Some(0),
+                tool: initial_tool,
                 ..Default::default()
             }],
             tab_active: 0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
-            active_cat: ops
-                .first()
+            active_cat: initial_tool
+                .and_then(|i| ops.get(i))
                 .map(|o| o.category.to_string())
                 .unwrap_or_default(),
             view: View::Tools,
@@ -840,7 +841,9 @@ impl Default for App {
             },
             ops,
             search: String::new(),
-            selected: Some(0),
+            // Open on the familiar high-value action, not the first registry
+            // entry (which is an implementation-order detail).
+            selected: initial_tool,
             input: String::new(),
             param: String::new(),
             output: String::new(),

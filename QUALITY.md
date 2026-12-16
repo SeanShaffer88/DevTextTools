@@ -1,6 +1,6 @@
-# QUALITY.md — DevTextTools v0.1.0 scorecard (Elite prompt §17)
+# QUALITY.md — historical quality evidence
 
-Scored from evidence only; anything not yet run is marked Unverified, not scored up.
+This scorecard was written for the v0.1.0-era audit. Its test counts, build measurements, and scores are historical evidence, not verification of the current 0.9.0 tree. Anything not run against the current tree is unverified.
 
 | Dimension | Score (0-100) | Evidence |
 |---|---|---|

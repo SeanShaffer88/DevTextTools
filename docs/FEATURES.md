@@ -1,6 +1,6 @@
 # Features
 
-DevTextTools is one offline Windows program holding **248 tools**, each usable in the window and on the command line through the same operation registry — there are no window-only tools.
+DevTextTools 0.9.0 is one offline Windows program holding **248 tools** (registry count verified by the test suite), each usable in the window and on the command line through the same operation registry — there are no window-only tools.
 
 ## The tools
 

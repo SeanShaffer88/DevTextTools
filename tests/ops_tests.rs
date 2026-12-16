@@ -97,6 +97,25 @@ fn dev_tools() {
 }
 
 #[test]
+fn json_format_handles_invalid_and_large_inputs_without_mutating_input() {
+    let invalid = "{\"name\": }".to_string();
+    let original = invalid.clone();
+    assert!(run_op("dev-json-pretty", &invalid, "").is_err());
+    assert_eq!(invalid, original, "formatting must not mutate caller input");
+
+    let values = (0..100_000)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let large = format!("[{values}]");
+    let pretty = run_op("dev-json-pretty", &large, "").expect("large valid JSON formats");
+    let reparsed: serde_json::Value =
+        serde_json::from_str(&pretty).expect("formatted JSON remains valid");
+    assert_eq!(reparsed.as_array().map(Vec::len), Some(100_000));
+    assert_eq!(large.len(), 588_891, "the source buffer remains unchanged");
+}
+
+#[test]
 fn converters() {
     assert_eq!(run_op("conv-base", "255", "10|||16").unwrap(), "FF");
     assert_eq!(run_op("conv-int-to-roman", "14", "").unwrap(), "XIV");
