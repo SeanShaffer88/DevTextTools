@@ -54,6 +54,129 @@ pub fn startup_client(current: [f32; 2], monitor: [f32; 2]) -> [f32; 2] {
     ]
 }
 
+/// Clamp the initial outer frame to the current monitor's actual work area.
+/// Everything is in the same egui point space; `pixel` is one physical pixel
+/// in those points and supplies a rounding reserve only when correction is needed.
+/// A window already wholly inside the work area retains its exact saved geometry.
+pub fn startup_placement(
+    outer: egui::Rect,
+    inner: egui::Vec2,
+    work: egui::Rect,
+    pixel: f32,
+) -> Option<(egui::Pos2, egui::Vec2)> {
+    if !outer.is_finite()
+        || !work.is_finite()
+        || !inner.is_finite()
+        || !pixel.is_finite()
+        || pixel <= 0.0
+        || inner.x <= 0.0
+        || inner.y <= 0.0
+        || outer.width() < inner.x
+        || outer.height() < inner.y
+        || work.width() <= 0.0
+        || work.height() <= 0.0
+    {
+        return None;
+    }
+    if work.contains_rect(outer) {
+        return Some((outer.min, inner));
+    }
+    let frame = outer.size() - inner;
+    let available = work.size() - frame - egui::Vec2::splat(pixel);
+    let min = egui::vec2(MIN_CLIENT[0], MIN_CLIENT[1]);
+    let client = inner.min(available.max(min));
+    let size = client + frame;
+    // A physically smaller work area cannot satisfy the application's minimum.
+    // Keep its title and origin available instead of inventing a zero-sized client.
+    let upper = (work.max - size - egui::Vec2::splat(pixel)).max(work.min);
+    let position = outer.min.clamp(work.min, upper);
+    Some((position, client))
+}
+
+/// Find the work rectangle of the monitor with the largest overlap (or the
+/// nearest monitor for a stale off-screen saved position). Winit supplies
+/// the outer rectangle in physical pixels divided by pixels_per_point.
+/// Query Win32 in physical coordinates, then convert back to the same units.
+#[cfg(windows)]
+pub fn startup_work_area(outer: egui::Rect, pixels_per_point: f32) -> Option<egui::Rect> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetThreadDpiAwarenessContext(context: *mut c_void) -> *mut c_void;
+        fn MonitorFromRect(rect: *const Rect, flags: u32) -> *mut c_void;
+        fn GetMonitorInfoW(monitor: *mut c_void, info: *mut MonitorInfo) -> i32;
+    }
+    if !outer.is_finite()
+        || !pixels_per_point.is_finite()
+        || pixels_per_point <= 0.0
+        || outer.width() <= 0.0
+        || outer.height() <= 0.0
+    {
+        return None;
+    }
+    let px = |v: f32| (v * pixels_per_point).round() as i32;
+    let rect = Rect {
+        left: px(outer.left()),
+        top: px(outer.top()),
+        right: px(outer.right()),
+        bottom: px(outer.bottom()),
+    };
+    // SAFETY: all structures match the Win32 RECT/MONITORINFO ABI,
+    // pointers stay alive for the synchronous calls, and the previous
+    // thread DPI context is restored before returning on every path.
+    unsafe {
+        let previous = SetThreadDpiAwarenessContext(-4isize as *mut c_void);
+        if previous.is_null() {
+            return None;
+        }
+        let monitor = MonitorFromRect(&rect, 2); // MONITOR_DEFAULTTONEAREST
+        let mut info = MonitorInfo {
+            size: std::mem::size_of::<MonitorInfo>() as u32,
+            monitor: Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            work: Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            flags: 0,
+        };
+        let success = !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0;
+        SetThreadDpiAwarenessContext(previous);
+        if !success || info.work.right <= info.work.left || info.work.bottom <= info.work.top {
+            return None;
+        }
+        Some(egui::Rect::from_min_max(
+            egui::pos2(info.work.left as f32, info.work.top as f32) / pixels_per_point,
+            egui::pos2(info.work.right as f32, info.work.bottom as f32) / pixels_per_point,
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn startup_work_area(_outer: egui::Rect, _pixels_per_point: f32) -> Option<egui::Rect> {
+    None
+}
 /// Keep the scroll viewport bounded regardless of document length or
 /// parameter presence. The surrounding content scrolls at very short heights.
 pub fn editor_height(available: f32) -> f32 {
@@ -76,6 +199,54 @@ pub fn quick_count(available: f32, widths: &[f32], spacing: f32, reserved: f32) 
 mod tests {
     use super::*;
 
+    #[test]
+    fn startup_placement_corrects_observed_150_percent_right_overflow() {
+        let scale = 1.5;
+        let outer =
+            egui::Rect::from_min_size(egui::pos2(152.0, 152.0), egui::vec2(1792.0, 1196.0)) / scale;
+        let inner = egui::vec2(1770.0, 1140.0) / scale;
+        let work = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1368.0)) / scale;
+        assert!(!work.contains_rect(outer));
+        let (position, client) = startup_placement(outer, inner, work, 1.0 / scale).unwrap();
+        assert_eq!(client, inner);
+        assert_eq!(position.y, outer.min.y);
+        let corrected = egui::Rect::from_min_size(position, client + outer.size() - inner);
+        assert!(work.contains_rect(corrected));
+        assert!(position.x < outer.min.x);
+    }
+
+    #[test]
+    fn startup_placement_caps_175_percent_frame_to_secondary_work_area() {
+        let scale = 1.75;
+        // Negative-coordinate secondary monitor with taskbar above its bottom.
+        let work =
+            egui::Rect::from_min_max(egui::pos2(-1920.0, 0.0), egui::pos2(0.0, 1356.0)) / scale;
+        let outer =
+            egui::Rect::from_min_size(egui::pos2(-1830.0, 140.0), egui::vec2(2089.0, 1390.0))
+                / scale;
+        let inner = egui::vec2(2065.0, 1330.0) / scale;
+        let (position, client) = startup_placement(outer, inner, work, 1.0 / scale).unwrap();
+        assert!(client.x < inner.x && client.y < inner.y);
+        assert!(client.x >= MIN_CLIENT[0] && client.y >= MIN_CLIENT[1]);
+        assert!(position.x < 0.0);
+        assert!(work.contains_rect(egui::Rect::from_min_size(
+            position,
+            client + outer.size() - inner
+        )));
+    }
+
+    #[test]
+    fn startup_placement_preserves_valid_saved_rect_and_refuses_invalid_geometry() {
+        let work = egui::Rect::from_min_max(egui::pos2(-1920.0, 0.0), egui::pos2(0.0, 1050.0));
+        let outer = egui::Rect::from_min_size(egui::pos2(-1600.0, 80.0), egui::vec2(920.0, 640.0));
+        let inner = egui::vec2(904.0, 600.0);
+        assert_eq!(
+            startup_placement(outer, inner, work, 1.0),
+            Some((outer.min, inner))
+        );
+        assert_eq!(startup_placement(outer, egui::Vec2::ZERO, work, 1.0), None);
+        assert_eq!(startup_placement(outer, inner, work, f32::NAN), None);
+    }
     #[test]
     fn compact_and_desktop_by_logical_size_not_dpi_assumptions() {
         assert!(!compact_chrome(1180.0));

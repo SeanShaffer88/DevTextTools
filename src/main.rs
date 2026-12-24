@@ -2789,17 +2789,48 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.stash_tab();
         if !self.startup_geometry_checked {
-            if let (Some(inner), Some(monitor)) =
-                ctx.input(|i| (i.viewport().inner_rect, i.viewport().monitor_size))
-            {
+            let (inner, outer, monitor, maximized, scale) = ctx.input(|i| {
+                let v = i.viewport();
+                (
+                    v.inner_rect,
+                    v.outer_rect,
+                    v.monitor_size,
+                    v.maximized,
+                    i.pixels_per_point,
+                )
+            });
+            if maximized == Some(true) {
                 self.startup_geometry_checked = true;
-                let initial = [inner.width(), inner.height()];
-                let adjusted = ui_layout::startup_client(initial, [monitor.x, monitor.y]);
-                if initial != adjusted {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                        adjusted[0],
-                        adjusted[1],
-                    )));
+            } else if let (Some(inner), Some(outer), Some(monitor)) = (inner, outer, monitor) {
+                // Ignore transient empty startup surfaces. The real native frame
+                // and monitor must be known before changing the saved position.
+                if inner.is_positive() && outer.is_positive() {
+                    let current = inner.size();
+                    let placement = ui_layout::startup_work_area(outer, scale).and_then(|work| {
+                        ui_layout::startup_placement(outer, current, work, 1.0 / scale)
+                    });
+                    if let Some((position, client)) = placement {
+                        if current != client {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(client));
+                        }
+                        if outer.min != position {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(position));
+                        }
+                    } else {
+                        // No native work area available: retain the conservative
+                        // previous size adjustment, with no guessed monitor origin.
+                        let adjusted = ui_layout::startup_client(
+                            [current.x, current.y],
+                            [monitor.x, monitor.y],
+                        );
+                        if [current.x, current.y] != adjusted {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                                adjusted[0],
+                                adjusted[1],
+                            )));
+                        }
+                    }
+                    self.startup_geometry_checked = true;
                 }
             }
         }
