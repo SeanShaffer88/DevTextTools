@@ -1,4 +1,17 @@
-# DevTextTools
+<div align="center">
+
+<img src="assets/icon-256.png" width="96" alt="DevTextTools app icon">
+<h1>DevTextTools</h1>
+<p><strong>Text, developer and conversion tools in one local Windows workbench.</strong></p>
+<p><a href="https://github.com/SeanShaffer88/DevTextTools/releases/download/v0.9.0/DevTextTools-v0.9.0-x64-Setup.exe">Windows Setup</a> · <a href="https://github.com/SeanShaffer88/DevTextTools/releases/download/v0.9.0/DevTextTools-v0.9.0-x64-Portable.zip">Portable ZIP</a> · <a href="https://github.com/SeanShaffer88/DevTextTools/releases/download/v0.9.0/SHA256SUMS.txt">SHA-256</a> · <a href="https://github.com/SeanShaffer88/DevTextTools/releases/tag/v0.9.0">Release notes v0.9.0</a> · <a href="#start-here">Quick start</a> · <a href="CHANGELOG.md">Changelog</a></p>
+<p><a href="https://github.com/SeanShaffer88/DevTextTools/releases/tag/v0.9.0"><img src="https://img.shields.io/github/v/release/SeanShaffer88/DevTextTools" alt="Latest release"></a>
+<a href="#start-here"><img src="https://img.shields.io/badge/platform-Windows%2011%20x64-555555" alt="Supported target"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/SeanShaffer88/DevTextTools" alt="MIT license"></a>
+<a href="https://github.com/SeanShaffer88/DevTextTools/releases"><img src="https://img.shields.io/github/downloads/SeanShaffer88/DevTextTools/total?label=asset%20downloads" alt="Release asset downloads"></a>
+<a href="https://github.com/SeanShaffer88/DevTextTools/actions/workflows/ci.yml"><img src="https://github.com/SeanShaffer88/DevTextTools/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a></p>
+<p>Quick guides: <a href="#start-here">English</a> · <a href="docs/i18n/README.es.md">Español</a> · <a href="docs/i18n/README.fr.md">Français</a> · <a href="docs/i18n/README.de.md">Deutsch</a> · <a href="docs/i18n/README.it.md">Italiano</a> · <a href="docs/i18n/README.pt-BR.md">Português (Brasil)</a> · <a href="docs/i18n/README.pl.md">Polski</a> · <a href="docs/i18n/README.ja.md">日本語</a> · <a href="docs/i18n/README.zh-Hans.md">简体中文</a></p>
+<p><sub>Localized quick guides are machine-assisted and pending native-language review; they do not imply app-interface localization.</sub></p>
+</div>
 
 Format, convert, and inspect text and common developer files in one offline Windows app.
 
@@ -18,6 +31,8 @@ Download the Windows installer or portable ZIP. The app opens with Format JSON s
 ## Screenshots
 
 ![DevTextTools main window and tool list](docs/screenshots/main-window.png)
+
+Existing screenshots illustrate the interface from earlier documentation; the current release may differ.
 
 <details>
 <summary>More screenshots</summary>
@@ -61,7 +76,7 @@ Imagine you keep visiting ten different websites whenever you need to fix up som
 
 ## Key features
 
-- **248 tools in one window**, grouped as: Case, Lines, Transform, Analyse, Encode / Decode, Developer / Format, Hash / Crypto, Generators, Converters, Calculators
+- **Tools in one window**, grouped as: Case, Lines, Transform, Analyse, Encode / Decode, Developer / Format, Hash / Crypto, Generators, Converters, Calculators
 - **Search box** — type part of a tool's name or what it does ("json", "sort", "sha", "roman", "subnet") and the list filters instantly
 - **Chain tools** — "Output → Input" feeds one tool's result into the next, like the multi-step pipelines on the tool sites
 - **Built for developers** — star your daily tools into a ★ Favorites tab (a ◷ Recent tab tracks your last 10 runs), press **Ctrl+K** to jump to any tool by keyboard, drag & drop files straight onto the window (a dropped PDF shows its info), chain tools into saved **Pipelines**, and test patterns live in the **Regex Lab** with matches highlighted as you type. Favorites, recents and pipelines are remembered between sessions
@@ -273,6 +288,6 @@ DevTextTools does not save requests, but your client may save the conversation.
 
 ## Tests
 
-`cargo test --locked` runs the full suite: registry checks (every tool has a unique ID, 248 tools), known-answer tests (hash test vectors from the official RFCs, Roman numerals, base conversion, subnet math, JSON/CSV round trips, Morse, edit distance) and error-path tests (bad input must produce a plain-words error, never a crash or a fake answer).
+`cargo test --locked` runs the full suite: registry checks (unique tool IDs and minimum catalog size), known-answer tests (hash test vectors from the official RFCs, Roman numerals, base conversion, subnet math, JSON/CSV round trips, Morse, edit distance) and error-path tests (bad input must produce a plain-words error, never a crash or a fake answer).
 
 </details>
