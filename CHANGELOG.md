@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refresh README release links and add eight localized documentation-only quick guides.
+
 ## [0.9.0] - 2026-12-11
 
 - Add a substitution cipher. You set a 26-letter key alphabet. A helper builds the key alphabet from a keyword.
