@@ -630,6 +630,9 @@ fn configure_fonts(_ctx: &egui::Context) {}
 fn configure_style(ctx: &egui::Context) {
     // Approved native workbench: AMOLED canvas, graphite controls,
     // proportional UI chrome and the distinctive CalcDex green.
+    // The approved palette is application-owned. Bind the dark style explicitly
+    // so a system theme event after creation cannot switch to default widgets.
+    ctx.set_theme(egui::ThemePreference::Dark);
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = egui::Color32::BLACK;
     visuals.window_fill = SURFACE;
@@ -661,8 +664,14 @@ fn configure_style(ctx: &egui::Context) {
     visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, GREEN);
     visuals.window_corner_radius = egui::CornerRadius::same(4);
     visuals.menu_corner_radius = egui::CornerRadius::same(4);
-    ctx.set_visuals(visuals);
-    let mut style = (*ctx.style()).clone();
+    // Buttons use weak_bg_fill; honor the same surfaces in every widget state.
+    visuals.widgets.noninteractive.weak_bg_fill = RAIL;
+    visuals.widgets.inactive.weak_bg_fill = CONTROL;
+    visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
+    visuals.widgets.active.weak_bg_fill = GREEN_DIM;
+    visuals.widgets.open.weak_bg_fill = GREEN_DIM;
+    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
+    style.visuals = visuals;
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(10.0, 6.0);
     style.spacing.interact_size.y = 29.0;
@@ -681,7 +690,7 @@ fn configure_style(ctx: &egui::Context) {
     style
         .text_styles
         .insert(egui::TextStyle::Monospace, egui::FontId::monospace(14.0));
-    ctx.set_style(style);
+    ctx.set_style_of(egui::Theme::Dark, style);
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -3276,6 +3285,32 @@ fn json_tree_node(
 mod tests {
     use super::*;
 
+    #[test]
+    fn workbench_palette_survives_native_system_theme_changes() {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        for system_theme in [egui::Theme::Light, egui::Theme::Dark, egui::Theme::Light] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    system_theme: Some(system_theme),
+                    ..Default::default()
+                },
+                |ctx| {
+                    assert_eq!(ctx.theme(), egui::Theme::Dark);
+                    let style = ctx.style();
+                    assert!(style.visuals.dark_mode);
+                    assert_eq!(style.visuals.panel_fill, egui::Color32::BLACK);
+                    assert_eq!(style.visuals.override_text_color, Some(TEXT));
+                    assert_eq!(style.visuals.widgets.inactive.weak_bg_fill, CONTROL);
+                    assert_eq!(style.visuals.selection.bg_fill, GREEN_DIM);
+                    assert_eq!(style.visuals.selection.stroke.color, FOCUS);
+                    assert_eq!(style.text_styles[&egui::TextStyle::Button].size, 14.0);
+                    assert_eq!(style.text_styles[&egui::TextStyle::Monospace].size, 14.0);
+                    assert_eq!(style.spacing.interact_size.y, 29.0);
+                },
+            );
+        }
+    }
     #[test]
     fn settings_v0_without_schema_line_loads_and_reports_v0() {
         // The pre-v0.8.0 format: no schema_version line at all.
