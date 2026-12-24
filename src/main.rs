@@ -638,7 +638,7 @@ fn configure_style(ctx: &egui::Context) {
     visuals.override_text_color = Some(TEXT);
     visuals.weak_text_color = Some(MUTED);
     visuals.selection.bg_fill = GREEN_DIM;
-    visuals.selection.stroke = egui::Stroke::new(2.0, FOCUS);
+    visuals.selection.stroke = egui::Stroke::new(2.0_f32, FOCUS);
     visuals.hyperlink_color = GREEN;
     for w in [
         &mut visuals.widgets.noninteractive,
@@ -650,15 +650,15 @@ fn configure_style(ctx: &egui::Context) {
         w.corner_radius = egui::CornerRadius::same(4);
         w.fg_stroke.color = TEXT;
     }
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, LINE);
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, LINE);
     visuals.widgets.inactive.bg_fill = CONTROL;
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, CONTROL_EDGE);
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, CONTROL_EDGE);
     visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(38, 45, 50);
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, FOCUS);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, FOCUS);
     visuals.widgets.active.bg_fill = GREEN_DIM;
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(2.0, FOCUS);
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(2.0_f32, FOCUS);
     visuals.widgets.open.bg_fill = GREEN_DIM;
-    visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, GREEN);
+    visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, GREEN);
     visuals.window_corner_radius = egui::CornerRadius::same(4);
     visuals.menu_corner_radius = egui::CornerRadius::same(4);
     ctx.set_visuals(visuals);
