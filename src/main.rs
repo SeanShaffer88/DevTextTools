@@ -9,10 +9,21 @@ use devtexttools::{all_ops, fmt_clock, paths, run_op, Op};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
-const GREEN: egui::Color32 = egui::Color32::from_rgb(74, 222, 128);
-const GREEN_DIM: egui::Color32 = egui::Color32::from_rgb(18, 42, 27);
-const REDT: egui::Color32 = egui::Color32::from_rgb(248, 113, 113);
-const LINE: egui::Color32 = egui::Color32::from_rgb(38, 38, 38);
+mod ui_layout;
+
+type ToolCategory = (&'static str, Vec<(usize, &'static str)>);
+
+const GREEN: egui::Color32 = egui::Color32::from_rgb(98, 231, 156);
+const GREEN_DIM: egui::Color32 = egui::Color32::from_rgb(18, 51, 33);
+const REDT: egui::Color32 = egui::Color32::from_rgb(255, 138, 138);
+const LINE: egui::Color32 = egui::Color32::from_rgb(52, 59, 64);
+const SURFACE: egui::Color32 = egui::Color32::from_rgb(16, 18, 20);
+const RAIL: egui::Color32 = egui::Color32::from_rgb(12, 14, 16);
+const CONTROL: egui::Color32 = egui::Color32::from_rgb(24, 28, 31);
+const CONTROL_EDGE: egui::Color32 = egui::Color32::from_rgb(102, 114, 122);
+const TEXT: egui::Color32 = egui::Color32::from_rgb(243, 245, 246);
+const MUTED: egui::Color32 = egui::Color32::from_rgb(174, 184, 191);
+const FOCUS: egui::Color32 = egui::Color32::from_rgb(182, 246, 208);
 
 /// Format a Unix timestamp as "YYYY-MM-DD HH:MM UTC" (history rail).
 fn fmt_ts(ts: i64) -> String {
@@ -72,7 +83,7 @@ impl App {
                 .map(|t| t.elapsed())
                 .unwrap_or_default();
         big(ui, fmt_clock(sw.as_secs()));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if self.timers.sw_since.is_some() {
                 if ui.button("Pause").clicked() {
                     self.timers.sw_elapsed = sw;
@@ -89,7 +100,7 @@ impl App {
         ui.add_space(16.0);
         ui.separator();
         ui.heading("Countdown");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Minutes:");
             ui.add(egui::TextEdit::singleline(&mut self.timers.cd_minutes).desired_width(60.0));
             if ui.button("Set").clicked() {
@@ -120,7 +131,7 @@ impl App {
         if self.timers.cd_done {
             ui.colored_label(egui::Color32::from_rgb(0xE5, 0x48, 0x4D), "Time is up!");
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if self.timers.cd_since.is_some() {
                 if ui.button("Pause").clicked() {
                     self.timers.cd_remaining = cd_left;
@@ -167,7 +178,7 @@ impl App {
             "Completed work sessions: {}",
             self.timers.pomo_cycles
         ));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if self.timers.pomo_since.is_some() {
                 if ui.button("Pause").clicked() {
                     self.timers.pomo_remaining = pomo_left;
@@ -214,12 +225,13 @@ fn main() -> eframe::Result<()> {
         }))
         // Floor: below this the toolbars and editors would start to
         // clip, so the window simply refuses to shrink any further.
-        .with_min_inner_size([1120.0, 640.0]);
+        .with_min_inner_size(ui_layout::MIN_CLIENT)
+        .with_clamp_size_to_monitor_size(true);
     viewport = match saved_window_geom() {
         Some((x, y, w, h)) => viewport
             .with_inner_size([w, h])
             .with_position(egui::Pos2::new(x, y)),
-        None => viewport.with_inner_size([1180.0, 760.0]),
+        None => viewport.with_inner_size(ui_layout::DEFAULT_CLIENT),
     };
     let options = eframe::NativeOptions {
         viewport,
@@ -568,12 +580,25 @@ fn configure_fonts(ctx: &egui::Context) {
         }
     }
     if !mono_names.is_empty() {
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            let fam = fonts.families.entry(family).or_default();
-            for n in mono_names.iter().rev() {
-                fam.insert(0, n.clone());
-            }
+        let fam = fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default();
+        for n in mono_names.iter().rev() {
+            fam.insert(0, n.clone());
         }
+    }
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+        fonts.font_data.insert(
+            "segoe-ui".into(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "segoe-ui".into());
+        added = true;
     }
     for (name, path) in [
         ("segoe-symbol", "C:\\Windows\\Fonts\\seguisym.ttf"),
@@ -603,17 +628,18 @@ fn configure_fonts(ctx: &egui::Context) {
 fn configure_fonts(_ctx: &egui::Context) {}
 
 fn configure_style(ctx: &egui::Context) {
-    // Terminal theme (matches CalcDex): near-black panels, phosphor-green
-    // accent, square corners, monospace text.
+    // Approved native workbench: AMOLED canvas, graphite controls,
+    // proportional UI chrome and the distinctive CalcDex green.
     let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = egui::Color32::from_rgb(10, 10, 10);
-    visuals.window_fill = egui::Color32::from_rgb(16, 16, 16);
-    visuals.extreme_bg_color = egui::Color32::from_rgb(13, 13, 13);
-    visuals.faint_bg_color = egui::Color32::from_rgb(21, 21, 21);
-    visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(74, 222, 128, 60);
-    visuals.selection.stroke = egui::Stroke::new(1.0_f32, GREEN);
+    visuals.panel_fill = egui::Color32::BLACK;
+    visuals.window_fill = SURFACE;
+    visuals.extreme_bg_color = egui::Color32::from_rgb(8, 10, 12);
+    visuals.faint_bg_color = RAIL;
+    visuals.override_text_color = Some(TEXT);
+    visuals.weak_text_color = Some(MUTED);
+    visuals.selection.bg_fill = GREEN_DIM;
+    visuals.selection.stroke = egui::Stroke::new(2.0, FOCUS);
     visuals.hyperlink_color = GREEN;
-    let zero = egui::CornerRadius::ZERO;
     for w in [
         &mut visuals.widgets.noninteractive,
         &mut visuals.widgets.inactive,
@@ -621,39 +647,40 @@ fn configure_style(ctx: &egui::Context) {
         &mut visuals.widgets.active,
         &mut visuals.widgets.open,
     ] {
-        w.corner_radius = zero;
+        w.corner_radius = egui::CornerRadius::same(4);
+        w.fg_stroke.color = TEXT;
     }
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, LINE);
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(21, 21, 21);
-    visuals.widgets.inactive.bg_stroke =
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(43, 43, 43));
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(29, 29, 29);
-    visuals.widgets.hovered.bg_stroke =
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(64, 64, 64));
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, LINE);
+    visuals.widgets.inactive.bg_fill = CONTROL;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, CONTROL_EDGE);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(38, 45, 50);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, FOCUS);
     visuals.widgets.active.bg_fill = GREEN_DIM;
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, GREEN);
-    visuals.window_corner_radius = zero;
-    visuals.menu_corner_radius = zero;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(2.0, FOCUS);
+    visuals.widgets.open.bg_fill = GREEN_DIM;
+    visuals.widgets.open.bg_stroke = egui::Stroke::new(1.0, GREEN);
+    visuals.window_corner_radius = egui::CornerRadius::same(4);
+    visuals.menu_corner_radius = egui::CornerRadius::same(4);
     ctx.set_visuals(visuals);
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(10.0, 6.0);
-    style.text_styles.insert(
-        egui::TextStyle::Heading,
-        egui::FontId::new(18.0, egui::FontFamily::Proportional),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Body,
-        egui::FontId::new(13.5, egui::FontFamily::Proportional),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Button,
-        egui::FontId::new(12.5, egui::FontFamily::Proportional),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Monospace,
-        egui::FontId::new(13.0, egui::FontFamily::Monospace),
-    );
+    style.spacing.interact_size.y = 29.0;
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, egui::FontId::proportional(20.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Monospace, egui::FontId::monospace(14.0));
     ctx.set_style(style);
 }
 
@@ -709,6 +736,10 @@ struct App {
     view: View,
     history: Vec<HistEntry>,
     show_history: bool,
+    navigation_open: bool,
+    compact_navigation_open: bool,
+    compact_output: bool,
+    startup_geometry_checked: bool,
     timers: Timers,
     active_cat: String,
     ops: Vec<Op>,
@@ -810,7 +841,11 @@ impl Default for App {
             rep_key: String::new(),
             settings_dirty: purge_sensitive_history,
             history,
-            show_history: true,
+            show_history: false,
+            navigation_open: true,
+            compact_navigation_open: false,
+            compact_output: false,
+            startup_geometry_checked: false,
             launcher_open: false,
             launcher_focus: false,
             launcher_query: String::new(),
@@ -896,55 +931,6 @@ fn btn_min_width(ui: &egui::Ui, text: &str) -> f32 {
         .size()
         .x;
     text_w + ui.spacing().button_padding.x * 2.0 + 8.0
-}
-
-/// Widths for one row of buttons: every button gets its measured
-/// minimum plus an equal share of the leftover space, so the row
-/// fills the available width exactly AND every label fits in full.
-/// (v0.7.1 divided rows into plain equal slots; with a long tool
-/// name the slot was narrower than the label, the button refused
-/// to shrink below its text, and the last button in the row slid
-/// off the right edge — found in the v0.7.1 field check.)
-fn row_widths(ui: &egui::Ui, labels: &[&str]) -> Vec<f32> {
-    let n = labels.len().max(1);
-    let spacing = ui.spacing().item_spacing.x;
-    let avail = ui.available_width();
-    let mins: Vec<f32> = labels.iter().map(|t| btn_min_width(ui, t)).collect();
-    let used: f32 = mins.iter().sum::<f32>() + spacing * (n - 1) as f32;
-    let slack = ((avail - used) / n as f32).max(0.0);
-    mins.iter().map(|m| (m + slack).min(avail)).collect()
-}
-
-/// Group item indexes into rows for a button strip: a new row
-/// starts when the row reaches the usual density (about `target`
-/// px per item) or when the next item's minimum width would push
-/// the row past the available width — whichever comes first.
-fn pack_rows(ui: &egui::Ui, labels: &[&str], target: f32) -> Vec<Vec<usize>> {
-    let spacing = ui.spacing().item_spacing.x;
-    let avail = ui.available_width();
-    let cap = per_row(ui, target);
-    let mut rows: Vec<Vec<usize>> = Vec::new();
-    let mut row: Vec<usize> = Vec::new();
-    let mut row_min = 0.0_f32;
-    for (i, t) in labels.iter().enumerate() {
-        let m = btn_min_width(ui, t);
-        if !row.is_empty() && (row.len() >= cap || row_min + spacing + m > avail) {
-            rows.push(std::mem::take(&mut row));
-            row_min = 0.0;
-        }
-        row_min += if row.is_empty() { m } else { spacing + m };
-        row.push(i);
-    }
-    if !row.is_empty() {
-        rows.push(row);
-    }
-    rows
-}
-
-/// How many items per row so each gets about `target` px (at least 1).
-fn per_row(ui: &egui::Ui, target: f32) -> usize {
-    let spacing = ui.spacing().item_spacing.x;
-    (((ui.available_width() + spacing) / (target + spacing)).floor() as usize).max(1)
 }
 
 /// Where DevTextTools keeps its settings file (favorites, recents,
@@ -1490,21 +1476,13 @@ impl App {
 
     #[cfg(windows)]
     fn file_buttons(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let fws = row_widths(
-                ui,
-                &[
-                    "\u{1F4C2} Open file \u{2192} Input",
-                    "\u{1F4BE} Save output\u{2026}",
-                    "\u{1F4C2} Batch: run tool on files\u{2026}",
-                    "PDF path \u{2192} Input",
-                ],
-            );
+        ui.menu_button("Files / PDF…", |ui| {
             if ui
-                .add_sized([fws[0], 26.0], egui::Button::new("\u{1F4C2} Open file → Input"))
+                .button("Open file → Input")
                 .on_hover_text("Open a text file and load its contents into the Input box (up to 10 MB).")
                 .clicked()
             {
+                ui.close();
                 if let Some(path) = rfd::FileDialog::new().pick_file() {
                     match std::fs::read(&path) {
                         Ok(bytes) => {
@@ -1521,10 +1499,11 @@ impl App {
                 }
             }
             if ui
-                .add_sized([fws[1], 26.0], egui::Button::new("\u{1F4BE} Save output…"))
+                .button("Save output…")
                 .on_hover_text("Save the Output box contents to a file.")
                 .clicked()
             {
+                ui.close();
                 if let Some(path) = rfd::FileDialog::new()
                     .set_file_name("output.txt")
                     .save_file()
@@ -1536,20 +1515,19 @@ impl App {
                 }
             }
             if ui
-                .add_sized(
-                    [fws[2], 26.0],
-                    egui::Button::new("\u{1F4C2} Batch: run tool on files\u{2026}"),
-                )
+                .button("Batch: run tool on files…")
                 .on_hover_text("Run the selected tool on many files at once; one result file is written per input file.")
                 .clicked()
             {
+                ui.close();
                 self.batch_run();
             }
             if ui
-                .add_sized([fws[3], 26.0], egui::Button::new("PDF path → Input"))
+                .button("PDF path → Input")
                 .on_hover_text("Put a PDF file's path in the Input box, for the PDF tools.")
                 .clicked()
             {
+                ui.close();
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_file()
@@ -1560,22 +1538,13 @@ impl App {
                             .into();
                 }
             }
-        });
-        ui.horizontal(|ui| {
-            let pws = row_widths(
-                ui,
-                &[
-                    "PDF Info\u{2026}",
-                    "PDF \u{2192} Text\u{2026}",
-                    "Merge PDFs\u{2026}",
-                    "Split PDF\u{2026}",
-                ],
-            );
+            ui.separator();
             if ui
-                .add_sized([pws[0], 26.0], egui::Button::new("PDF Info…"))
+                .button("PDF Info…")
                 .on_hover_text("Pick a PDF and show its page count, size and document details.")
                 .clicked()
             {
+                ui.close();
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_file()
@@ -1590,10 +1559,11 @@ impl App {
                 }
             }
             if ui
-                .add_sized([pws[1], 26.0], egui::Button::new("PDF \u{2192} Text…"))
+                .button("PDF \u{2192} Text…")
                 .on_hover_text("Pick a PDF and extract its text into the Output box.")
                 .clicked()
             {
+                ui.close();
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_file()
@@ -1608,10 +1578,11 @@ impl App {
                 }
             }
             if ui
-                .add_sized([pws[2], 26.0], egui::Button::new("Merge PDFs…"))
+                .button("Merge PDFs…")
                 .on_hover_text("Pick two or more PDFs and join them into one file.")
                 .clicked()
             {
+                ui.close();
                 if let Some(files) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_files()
@@ -1631,10 +1602,11 @@ impl App {
                 }
             }
             if ui
-                .add_sized([pws[3], 26.0], egui::Button::new("Split PDF…"))
+                .button("Split PDF…")
                 .on_hover_text("Pick a PDF and split it into one file per page.")
                 .clicked()
             {
+                ui.close();
                 if let Some(file) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_file()
@@ -1655,6 +1627,24 @@ impl App {
 
     #[cfg(not(windows))]
     fn file_buttons(&mut self, _ui: &mut egui::Ui) {}
+
+    fn editor(ui: &mut egui::Ui, label: &str, value: &mut String, key: &'static str, height: f32) {
+        ui.label(egui::RichText::new(label).strong().size(15.0));
+        egui::ScrollArea::vertical()
+            .id_salt(key)
+            .max_height(height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let rows = ((height - 8.0) / 18.0).floor().max(3.0) as usize;
+                ui.add(
+                    egui::TextEdit::multiline(value)
+                        .id(egui::Id::new(key))
+                        .desired_rows(rows)
+                        .desired_width(f32::INFINITY)
+                        .code_editor(),
+                );
+            });
+    }
 
     /// Remember the current (input, param, output) so Undo can restore it.
     fn snapshot(&mut self) {
@@ -2004,7 +1994,7 @@ impl App {
                 .find(|o| o.id == id)
                 .map(|o| o.name.to_string())
                 .unwrap_or(id);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{}. {}", n + 1, name));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.pipe_steps[n].1)
@@ -2019,7 +2009,7 @@ impl App {
         if let Some(n) = remove {
             self.pipe_steps.remove(n);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button("\u{FF0B} Add the tool picked on the Tools tab")
                 .clicked()
@@ -2039,7 +2029,7 @@ impl App {
         });
         ui.separator();
         ui.heading("Saved chains");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Name:");
             ui.add(egui::TextEdit::singleline(&mut self.pipe_name).desired_width(240.0));
             if ui.button("Save chain").clicked() {
@@ -2064,7 +2054,7 @@ impl App {
         let mut load: Option<usize> = None;
         let mut delete: Option<usize> = None;
         for (n, (name, steps)) in self.saved_pipes.iter().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{name} ({} steps)", steps.len()));
                 if ui.button("Load").clicked() {
                     load = Some(n);
@@ -2085,7 +2075,7 @@ impl App {
 
     fn regex_lab_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("Regex Lab \u{2014} live pattern tester");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Pattern:");
             ui.add(
                 egui::TextEdit::singleline(&mut self.lab_pattern)
@@ -2094,7 +2084,7 @@ impl App {
             );
             ui.checkbox(&mut self.lab_icase, "Case-insensitive");
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Saved:");
             let names: Vec<&str> = self.saved_regex.iter().map(|(n, _)| n.as_str()).collect();
             let mut sel = self.lab_sel.min(names.len().saturating_sub(1));
@@ -2289,7 +2279,7 @@ impl App {
     fn replace_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("Project find & replace");
         ui.label("Searches text files under a folder (skips links, .git, target, node_modules, and files over 2 MB; scans up to 5,000 files, 10,000 folders, and 100 MB total). Preview first \u{2014} Apply only writes the files the preview found, and first keeps each original beside it as a <name>.bak backup.");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Folder:");
             ui.add(
                 egui::TextEdit::singleline(&mut self.rep_folder)
@@ -2303,14 +2293,14 @@ impl App {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Find:");
             ui.add(egui::TextEdit::singleline(&mut self.rep_find).desired_width(300.0));
             ui.label("Replace with:");
             ui.add(egui::TextEdit::singleline(&mut self.rep_replace).desired_width(300.0));
             ui.checkbox(&mut self.rep_regex, "Regex");
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("File extensions:");
             ui.add(
                 egui::TextEdit::singleline(&mut self.rep_exts)
@@ -2408,7 +2398,7 @@ impl App {
 
     fn json_tree_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("JSON Tree Explorer");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Load from Input (Tools tab)").clicked() {
                 self.tree_text = self.input.clone();
                 self.tree_path.clear();
@@ -2453,6 +2443,329 @@ impl App {
     }
 }
 
+impl App {
+    fn tool_strip(&mut self, ui: &mut egui::Ui, menu_data: &[ToolCategory]) {
+        // Only complete quick actions are admitted to the strip. The More
+        // menu keeps every tool reachable, even with both rails open.
+        let matched: Vec<(usize, &'static str)> = if self.search.trim().is_empty() {
+            Vec::new()
+        } else {
+            self.filtered()
+                .into_iter()
+                .map(|i| (i, self.ops[i].name))
+                .collect()
+        };
+        let (category, items): (&str, &[(usize, &'static str)]) = if self.search.trim().is_empty() {
+            menu_data
+                .iter()
+                .find(|(c, _)| *c == self.active_cat)
+                .map(|(c, items)| (*c, items.as_slice()))
+                .unwrap_or(("Tools", &[]))
+        } else {
+            ("Search results", matched.as_slice())
+        };
+        let mut ribbon_pick = None;
+        ui.horizontal(|ui| {
+            let category_label = category.trim_start_matches(['★', '◷', ' ']);
+            let reserved = btn_min_width(ui, "More tools…") + 8.0;
+            let ordered = ui_layout::quick_tools(items, self.selected);
+            let widths = ordered
+                .iter()
+                .map(|(_, name)| btn_min_width(ui, name))
+                .collect::<Vec<_>>();
+            let count = ui_layout::quick_count(
+                ui.available_width(),
+                &widths,
+                8.0,
+                reserved + btn_min_width(ui, category_label) + 8.0,
+            );
+            ui.label(egui::RichText::new(category_label).color(GREEN).strong());
+            for (idx, name) in ordered.into_iter().take(count.min(5)) {
+                if ui
+                    .add(egui::Button::new(*name).selected(Some(*idx) == self.selected))
+                    .on_hover_text(self.ops[*idx].description)
+                    .clicked()
+                {
+                    ribbon_pick = Some(*idx);
+                }
+            }
+            ui.menu_button("More tools…", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for (idx, name) in items {
+                            if ui
+                                .selectable_label(Some(*idx) == self.selected, *name)
+                                .clicked()
+                            {
+                                ribbon_pick = Some(*idx);
+                                ui.close();
+                            }
+                        }
+                        if items.is_empty() {
+                            ui.label("No matching tools.");
+                        }
+                    });
+            });
+            if items.is_empty() {
+                ui.label(egui::RichText::new("No matching tools").color(MUTED));
+            }
+        });
+        if let Some(idx) = ribbon_pick {
+            self.select_tool(idx);
+            if !self.search.trim().is_empty() {
+                self.active_cat = self.ops[idx].category.to_string();
+            }
+            self.param.clear();
+            self.status.clear();
+        }
+    }
+
+    fn work_tabs(&mut self, ui: &mut egui::Ui) {
+        // Work tabs: several jobs side by side, each with its own state.
+        // The row scrolls sideways, so many tabs never get cut off.
+        let mut tab_action: Option<(usize, char)> = None;
+        ui.horizontal(|ui| {
+            let tab_width = (ui.available_width()
+                - btn_min_width(ui, "+ New tab")
+                - btn_min_width(ui, "Snippets…")
+                - 22.0)
+                .max(80.0);
+            egui::ScrollArea::horizontal()
+                .max_width(tab_width)
+                .id_salt("worktabs")
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (n, tab) in self.tabs.iter().enumerate() {
+                            let name = tab
+                                .tool
+                                .and_then(|i| self.ops.get(i))
+                                .map(|o| o.name)
+                                .unwrap_or("New tab");
+                            let switch = ui
+                                .add(egui::Button::new(name).selected(n == self.tab_active))
+                                .on_hover_text(
+                                    "Switch work tab. Each tab keeps its own tool and text.",
+                                );
+                            if switch.clicked() {
+                                tab_action = Some((n, 's'));
+                            }
+                            let close_label = format!("Close {name}");
+                            let close = ui.small_button("×").on_hover_text(&close_label);
+                            close.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    &close_label,
+                                )
+                            });
+                            if close.clicked() {
+                                tab_action = Some((n, 'x'));
+                            }
+                        }
+                    });
+                });
+            if ui
+                .button("+ New tab")
+                .on_hover_text("Open a new work tab")
+                .clicked()
+            {
+                tab_action = Some((usize::MAX, 'n'));
+            }
+            self.snippets_menu(ui);
+        });
+        match tab_action {
+            Some((_, 'n')) => {
+                self.stash_tab();
+                self.tabs.push(WorkTab {
+                    tool: self.selected,
+                    ..Default::default()
+                });
+                let n = self.tabs.len() - 1;
+                self.load_tab(n);
+            }
+            Some((n, 'x')) => {
+                if self.tabs.len() > 1 {
+                    self.tabs.remove(n);
+                    let next = self.tab_active.min(self.tabs.len() - 1);
+                    self.tab_active = usize::MAX;
+                    self.load_tab(next);
+                } else {
+                    self.tabs[0] = WorkTab {
+                        tool: self.selected,
+                        ..Default::default()
+                    };
+                    self.input.clear();
+                    self.param.clear();
+                    self.output.clear();
+                }
+            }
+            Some((n, 's')) => {
+                self.search.clear();
+                self.load_tab(n);
+            }
+            _ => {}
+        }
+    }
+
+    fn snippets_menu(&mut self, ui: &mut egui::Ui) {
+        // Snippet library: reusable inputs, saved between sessions.
+        ui.menu_button("Snippets…", |ui| {
+            let names: Vec<&str> = self.snippets.iter().map(|(n, _)| n.as_str()).collect();
+            let mut sel = self.snip_sel.min(names.len().saturating_sub(1));
+            egui::ComboBox::from_id_salt("snip_box")
+                .selected_text(names.get(sel).copied().unwrap_or("\u{2014} none \u{2014}"))
+                .show_ui(ui, |ui| {
+                    for (i, n) in names.iter().enumerate() {
+                        ui.selectable_value(&mut sel, i, *n);
+                    }
+                });
+            self.snip_sel = sel;
+            if ui.button("Insert").clicked() {
+                if let Some((_, txt)) = self.snippets.get(self.snip_sel) {
+                    let txt = txt.clone();
+                    self.snapshot();
+                    self.input = txt;
+                }
+            }
+            ui.label("Snippet name");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.snip_name)
+                    .desired_width(200.0)
+                    .hint_text("name for Save"),
+            );
+            if ui.button("Save input").clicked() {
+                let name = if self.snip_name.trim().is_empty() {
+                    format!("Snippet {}", self.snippets.len() + 1)
+                } else {
+                    self.snip_name.trim().to_string()
+                };
+                if let Some(existing) = self.snippets.iter_mut().find(|(n, _)| *n == name) {
+                    existing.1 = self.input.clone();
+                } else {
+                    self.snippets.push((name, self.input.clone()));
+                }
+                self.settings_dirty = true;
+                self.status = "Snippet saved".into();
+            }
+            if ui.button("Delete").clicked() && !self.snippets.is_empty() {
+                let n = self.snip_sel.min(self.snippets.len() - 1);
+                self.snippets.remove(n);
+                self.snip_sel = 0;
+                self.settings_dirty = true;
+            }
+        });
+    }
+
+    fn tools_ui(&mut self, ui: &mut egui::Ui, menu_data: &[ToolCategory], workbench_height: f32) {
+        let start_y = ui.cursor().top();
+        self.tool_strip(ui, menu_data);
+        ui.separator();
+        self.work_tabs(ui);
+        ui.separator();
+        let Some(idx) = self.selected else {
+            ui.label("Choose a tool in Tool browser or search with Ctrl+K.");
+            return;
+        };
+        let op = self.ops[idx];
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(op.name).strong().size(20.0).color(TEXT))
+                .on_hover_text(format!("[{}]  id: {}", op.category, op.id));
+            let is_fav = self.favorites.iter().any(|id| id == op.id);
+            let star = if is_fav {
+                "Remove favorite"
+            } else {
+                "Add favorite"
+            };
+            if ui
+                .button(star)
+                .on_hover_text("Add or remove this tool from the \u{2605} Favorites category.")
+                .clicked()
+            {
+                if is_fav {
+                    self.favorites.retain(|id| id != op.id);
+                } else {
+                    self.favorites.push(op.id.to_string());
+                }
+                self.settings_dirty = true;
+            }
+        });
+
+        ui.label(op.description);
+        ui.add_space(3.0);
+        // Smart paste: if the input looks like a known kind of data,
+        // offer the matching tools as one-click chips.
+        if let Some((kind, idxs)) = self.suggestions() {
+            let mut jump: Option<usize> = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("Looks like {kind}:"))
+                        .strong()
+                        .color(GREEN),
+                );
+                for i in idxs {
+                    if ui.button(self.ops[i].name).clicked() {
+                        jump = Some(i);
+                    }
+                }
+            });
+            if let Some(i) = jump {
+                self.select_tool(i);
+                self.active_cat = self.ops[i].category.to_string();
+                self.param.clear();
+                self.run_selected();
+            }
+        }
+        if let Some(hint) = self.selected.and_then(|i| self.ops[i].param_hint) {
+            ui.label(egui::RichText::new("Parameter").strong());
+            ui.add(
+                egui::TextEdit::singleline(&mut self.param)
+                    .id(egui::Id::new("workbench-parameter"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text(hint),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "Format: {hint} — separate multiple values with |||"
+                ))
+                .small()
+                .color(MUTED),
+            );
+        }
+        ui.add_space(4.0);
+        if ui_layout::dual_editors(ui.available_width()) {
+            let height = ui_layout::editor_height(workbench_height - (ui.cursor().top() - start_y));
+            ui.columns(2, |cols| {
+                Self::editor(
+                    &mut cols[0],
+                    "Input",
+                    &mut self.input,
+                    "workbench-input",
+                    height,
+                );
+                Self::editor(
+                    &mut cols[1],
+                    "Output",
+                    &mut self.output,
+                    "workbench-output",
+                    height,
+                );
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.compact_output, false, "Input");
+                ui.selectable_value(&mut self.compact_output, true, "Output");
+            });
+            let height = ui_layout::editor_height(workbench_height - (ui.cursor().top() - start_y));
+            if self.compact_output {
+                Self::editor(ui, "Output", &mut self.output, "workbench-output", height);
+            } else {
+                Self::editor(ui, "Input", &mut self.input, "workbench-input", height);
+            }
+        }
+    }
+}
+
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Final save on a clean close: settings + the work
@@ -2466,6 +2779,21 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.stash_tab();
+        if !self.startup_geometry_checked {
+            if let (Some(inner), Some(monitor)) =
+                ctx.input(|i| (i.viewport().inner_rect, i.viewport().monitor_size))
+            {
+                self.startup_geometry_checked = true;
+                let initial = [inner.width(), inner.height()];
+                let adjusted = ui_layout::startup_client(initial, [monitor.x, monitor.y]);
+                if initial != adjusted {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        adjusted[0],
+                        adjusted[1],
+                    )));
+                }
+            }
+        }
         // Window geometry: remember where the window is so the
         // next launch opens in the same place (persisted via the
         // settings file's `win` line; only real changes save).
@@ -2530,7 +2858,7 @@ impl eframe::App for App {
         // ===== Upper panel: title, tabs + search, category dropdowns =====
         // Snapshot of the menu structure (owned data, so the menu closures
         // never fight the borrow checker).
-        let mut menu_data: Vec<(&'static str, Vec<(usize, &'static str)>)> = Vec::new();
+        let mut menu_data: Vec<ToolCategory> = Vec::new();
         for (idx, op) in self.ops.iter().enumerate() {
             match menu_data.iter_mut().find(|(c, _)| *c == op.category) {
                 Some((_, items)) => items.push((idx, op.name)),
@@ -2556,214 +2884,178 @@ impl eframe::App for App {
         if !fav_items.is_empty() {
             menu_data.insert(0, ("\u{2605} Favorites", fav_items));
         }
-        let selected_now = self.selected;
-
-        egui::TopBottomPanel::top("header").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("DEVTEXTTOOLS")
-                        .strong()
-                        .size(16.0)
-                        .color(GREEN),
-                );
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} TOOLS \u{2014} OFFLINE \u{2014} NO ADS",
-                        self.ops.len()
-                    ))
-                    .weak()
-                    .size(11.0),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(format!("HISTORY ({})", self.history.len()))
-                                .selected(self.show_history),
-                        )
-                        .on_hover_text(
-                            "Show or hide the History rail \u{2014} your recent runs, newest first.",
-                        )
-                        .clicked()
-                    {
-                        self.show_history = !self.show_history;
-                    }
-                });
-            });
-            ui.add_space(2.0);
-            // Category chips (Terminal design): rows that STRETCH to
-            // fill the toolbar, like every other bar in the program.
-            let mut chip_pick: Option<usize> = None;
-            let mut chip_cat: Option<String> = None;
-            let mut chip_view: Option<View> = None;
-            let cats: Vec<&(&str, Vec<(usize, &str)>)> = menu_data.iter().collect();
-            let cat_labels: Vec<&str> = cats.iter().map(|e| e.0).collect();
-            for row in pack_rows(ui, &cat_labels, 150.0) {
-                let row_labels: Vec<&str> = row.iter().map(|&i| cat_labels[i]).collect();
-                let widths = row_widths(ui, &row_labels);
-                let chunk: Vec<&(&str, Vec<(usize, &str)>)> =
-                    row.iter().map(|&i| cats[i]).collect();
+        let compact = ui_layout::compact_chrome(ctx.content_rect().width());
+        egui::TopBottomPanel::top("header")
+            .frame(
+                egui::Frame::new()
+                    .fill(SURFACE)
+                    .inner_margin(egui::Margin::same(10)),
+            )
+            .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    for (k, (cat, items)) in chunk.iter().enumerate() {
-                        let w = widths[k];
-                        let active = self.view == View::Tools && self.active_cat == **cat;
-                        let mut btn = egui::Button::new(*cat);
-                        if active {
-                            btn = btn.fill(GREEN_DIM).stroke(egui::Stroke::new(1.0_f32, GREEN));
+                    ui.label(egui::RichText::new("DevTextTools").size(20.0).strong());
+                    ui.label(
+                        egui::RichText::new("OFFLINE")
+                            .size(12.0)
+                            .color(GREEN)
+                            .strong(),
+                    )
+                    .on_hover_text(format!(
+                        "{} tools. No network, cloud or ads.",
+                        self.ops.len()
+                    ));
+                    let nav_open = if compact {
+                        &mut self.compact_navigation_open
+                    } else {
+                        &mut self.navigation_open
+                    };
+                    if ui
+                        .add(egui::Button::new("Tool browser").selected(*nav_open))
+                        .clicked()
+                    {
+                        *nav_open = !*nav_open;
+                        if compact && *nav_open {
+                            self.show_history = false;
                         }
-                        if ui
-                            .add_sized([w, 26.0], btn)
-                            .on_hover_text(format!("Show the {cat} tools"))
+                    }
+                    let history_label = format!("History ({})", self.history.len());
+                    let search_label = "Search tools…   Ctrl+K";
+                    let search_width = (ui.available_width()
+                        - btn_min_width(ui, &history_label)
+                        - btn_min_width(ui, "Clear")
+                        - 16.0)
+                        .max(140.0);
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.search)
+                            .id(egui::Id::new("global-tool-search"))
+                            .desired_width(search_width)
+                            .hint_text(search_label),
+                    );
+                    if resp.changed() {
+                        if let Some(first) = self.filtered().first() {
+                            self.select_tool(*first);
+                            self.active_cat = self.ops[*first].category.to_string();
+                            self.view = View::Tools;
+                        }
+                    }
+                    if !self.search.is_empty()
+                        && ui
+                            .button("Clear")
+                            .on_hover_text("Clear tool search")
                             .clicked()
-                        {
-                            chip_cat = Some(cat.to_string());
-                            if let Some((first, _)) = items.first() {
-                                chip_pick = Some(*first);
-                            }
+                    {
+                        self.search.clear();
+                    }
+                    if ui
+                        .add(egui::Button::new(history_label).selected(self.show_history))
+                        .on_hover_text("Show or hide local run history")
+                        .clicked()
+                    {
+                        self.show_history = !self.show_history || self.view != View::Tools;
+                        if self.show_history {
+                            self.view = View::Tools;
+                        }
+                        if compact && self.show_history {
+                            self.compact_navigation_open = false;
                         }
                     }
                 });
-            }
-            // View chips: one stretched row of their own.
-            ui.horizontal(|ui| {
-                let view_widths = row_widths(
-                    ui,
-                    &["Timers", "Pipelines", "Regex Lab", "Replace", "JSON Tree"],
-                );
-                for (k, (v, name)) in [
-                    (View::Timers, "Timers"),
-                    (View::Pipelines, "Pipelines"),
-                    (View::RegexLab, "Regex Lab"),
-                    (View::Replace, "Replace"),
-                    (View::JsonTree, "JSON Tree"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let w = view_widths[k];
-                    let active = self.view == v;
-                    let mut btn = egui::Button::new(name);
-                    if active {
-                        btn = btn.fill(GREEN_DIM).stroke(egui::Stroke::new(1.0_f32, GREEN));
-                    }
-                    if ui
-                        .add_sized([w, 26.0], btn)
-                        .on_hover_text(format!("Open the {name} view"))
-                        .clicked()
-                    {
-                        chip_view = Some(v);
-                    }
-                }
             });
-            if let Some(c) = chip_cat {
-                self.active_cat = c;
-                self.view = View::Tools;
-                // Follow the chip: if the current tool is not in this
-                // category, open the category's first tool.
-                let in_cat = selected_now
-                    .map(|s| self.ops[s].category == self.active_cat)
-                    .unwrap_or(false);
-                if !in_cat {
-                    if let Some(i) = chip_pick {
-                        self.select_tool(i);
-                        self.param.clear();
-                        self.status.clear();
-                    }
-                }
-            }
-            if let Some(v) = chip_view {
-                self.view = v;
-            }
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("SEARCH").color(GREEN).size(11.0));
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .desired_width(ui.available_width() - 190.0)
-                        .hint_text("filter tools..."),
-                );
-                if resp.changed() {
-                    let f = self.filtered();
-                    if let Some(first) = f.first() {
-                        self.select_tool(*first);
-                        self.active_cat = self.ops[*first].category.to_string();
-                    }
-                }
-                if !self.search.is_empty()
-                    && ui
-                        .button("Clear")
-                        .on_hover_text("Clear the search box.")
-                        .clicked()
-                {
-                    self.search.clear();
-                }
-                ui.label(egui::RichText::new("Ctrl+K quick jump").weak().small());
-            });
-        });
 
-        // ===== Ribbon: the active category's tools as buttons =====
-        if self.view == View::Tools {
-            let ribbon_frame = egui::Frame::new()
-                .fill(egui::Color32::from_rgb(0x1d, 0x1d, 0x1d))
-                .inner_margin(egui::Margin::symmetric(10, 8));
-            egui::TopBottomPanel::top("ribbon")
-                .frame(ribbon_frame)
+        let show_nav = ui_layout::browser_visible(
+            compact,
+            self.navigation_open,
+            self.compact_navigation_open,
+            self.show_history,
+        );
+        if show_nav {
+            egui::SidePanel::left("tool-browser")
+                .resizable(false)
+                .exact_width(ui_layout::NAV_WIDTH)
+                .frame(
+                    egui::Frame::new()
+                        .fill(RAIL)
+                        .inner_margin(egui::Margin::same(10)),
+                )
                 .show(ctx, |ui| {
-                    let mut ribbon_pick: Option<usize> = None;
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "TOOLS \u{2014} {}",
-                            self.active_cat.to_uppercase()
-                        ))
-                        .color(GREEN)
-                        .size(11.0),
-                    );
-                    // Cap the ribbon at three button rows; taller categories
-                    // scroll inside the band so the workspace keeps its room
-                    // (field finding on v0.6.0: Developer/Format's 7 rows
-                    // squeezed Input/Output to nothing).
                     egui::ScrollArea::vertical()
-                        .id_salt("ribbon-scroll")
-                        .max_height(88.0)
-                        .auto_shrink([false, true])
+                        .id_salt("tool-browser-scroll")
                         .show(ui, |ui| {
-                            if let Some((_, items)) =
-                                menu_data.iter().find(|(c, _)| *c == self.active_cat)
-                            {
-                                let tool_labels: Vec<&str> =
-                                    items.iter().map(|(_, n)| *n).collect();
-                                for row in pack_rows(ui, &tool_labels, 168.0) {
-                                    let row_labels: Vec<&str> =
-                                        row.iter().map(|&i| tool_labels[i]).collect();
-                                    let widths = row_widths(ui, &row_labels);
-                                    let chunk: Vec<&(usize, &str)> =
-                                        row.iter().map(|&i| &items[i]).collect();
-                                    ui.horizontal(|ui| {
-                                        for (k, (idx, name)) in chunk.iter().enumerate() {
-                                            let w = widths[k];
-                                            let is_sel = selected_now == Some(*idx);
-                                            let mut btn = egui::Button::new(*name);
-                                            if is_sel {
-                                                btn = btn
-                                                    .fill(GREEN_DIM)
-                                                    .stroke(egui::Stroke::new(1.0_f32, GREEN));
-                                            }
-                                            if ui
-                                                .add_sized([w, 26.0], btn)
-                                                .on_hover_text(self.ops[*idx].description)
-                                                .clicked()
-                                            {
-                                                ribbon_pick = Some(*idx);
-                                            }
-                                        }
-                                    });
+                            ui.label(
+                                egui::RichText::new("TOOL CATEGORIES")
+                                    .color(MUTED)
+                                    .small()
+                                    .strong(),
+                            );
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let mut chosen = None;
+                            for (cat, items) in &menu_data {
+                                let active = self.view == View::Tools && self.active_cat == *cat;
+                                let label = if cat.contains("Favorites") {
+                                    "Favorites"
+                                } else if cat.contains("Recent") {
+                                    "Recent"
+                                } else {
+                                    cat
+                                };
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), 29.0],
+                                        egui::Button::new(label).selected(active),
+                                    )
+                                    .clicked()
+                                {
+                                    chosen = Some((*cat, items.first().map(|i| i.0)));
+                                }
+                            }
+                            if let Some((cat, first)) = chosen {
+                                self.search.clear();
+                                self.active_cat = cat.to_string();
+                                self.view = View::Tools;
+                                let in_cat = self
+                                    .selected
+                                    .map(|s| self.ops[s].category == self.active_cat)
+                                    .unwrap_or(false);
+                                if !in_cat {
+                                    if let Some(i) = first {
+                                        self.select_tool(i);
+                                        self.param.clear();
+                                        self.status.clear();
+                                    }
+                                }
+                                if compact {
+                                    self.compact_navigation_open = false;
+                                }
+                            }
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new("WORKSPACES")
+                                    .color(MUTED)
+                                    .small()
+                                    .strong(),
+                            );
+                            for (view, label) in [
+                                (View::Tools, "Tools"),
+                                (View::Timers, "Timers"),
+                                (View::Pipelines, "Pipelines"),
+                                (View::RegexLab, "Regex Lab"),
+                                (View::Replace, "Replace"),
+                                (View::JsonTree, "JSON Tree"),
+                            ] {
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), 29.0],
+                                        egui::Button::new(label).selected(self.view == view),
+                                    )
+                                    .clicked()
+                                {
+                                    self.view = view;
+                                    if compact {
+                                        self.compact_navigation_open = false;
+                                    }
                                 }
                             }
                         });
-                    if let Some(idx) = ribbon_pick {
-                        self.select_tool(idx);
-                        self.param.clear();
-                        self.status.clear();
-                    }
                 });
         }
 
@@ -2773,376 +3065,147 @@ impl eframe::App for App {
         }
         if self.view == View::Timers {
             egui::CentralPanel::default().show(ctx, |ui| {
-                self.timers_ui(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("timers_ui-scroll")
+                    .show(ui, |ui| self.timers_ui(ui));
             });
             return;
         }
         if self.view == View::Pipelines {
             egui::CentralPanel::default().show(ctx, |ui| {
-                self.pipelines_ui(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("pipelines_ui-scroll")
+                    .show(ui, |ui| self.pipelines_ui(ui));
             });
             return;
         }
         if self.view == View::RegexLab {
             egui::CentralPanel::default().show(ctx, |ui| {
-                self.regex_lab_ui(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("regex_lab_ui-scroll")
+                    .show(ui, |ui| self.regex_lab_ui(ui));
             });
             return;
         }
         if self.view == View::Replace {
             egui::CentralPanel::default().show(ctx, |ui| {
-                self.replace_ui(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("replace_ui-scroll")
+                    .show(ui, |ui| self.replace_ui(ui));
             });
             return;
         }
         if self.view == View::JsonTree {
             egui::CentralPanel::default().show(ctx, |ui| {
-                self.json_tree_ui(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("json_tree_ui-scroll")
+                    .show(ui, |ui| self.json_tree_ui(ui));
             });
             return;
         }
 
-        // ===== Bottom panel: the command buttons =====
-        egui::TopBottomPanel::bottom("commands").show(ctx, |ui| {
-            ui.add_space(4.0);
-            let cmd_widths = row_widths(
-                ui,
-                &[
-                    "RUN  (Ctrl+Enter)",
-                    "Output \u{2192} Input (chain tools)",
-                    "Copy output",
-                    "\u{21A9} Undo",
-                    "\u{21AA} Redo",
-                    "Clear",
-                ],
-            );
-            ui.horizontal(|ui| {
-                if ui
-                    .add_sized(
-                        [cmd_widths[0], 28.0],
-                        egui::Button::new(
-                            egui::RichText::new("RUN  (Ctrl+Enter)")
-                                .strong()
-                                .color(GREEN),
-                        ),
-                    )
-                    .on_hover_text("Run the selected tool on the Input text (Ctrl+Enter).")
-                    .clicked()
-                {
-                    self.run_selected();
-                }
-                if ui
-                    .add_sized(
-                        [cmd_widths[1], 28.0],
-                        egui::Button::new("Output → Input (chain tools)"),
-                    )
-                    .on_hover_text("Feed the Output back into the Input box, to chain another tool onto the result.")
-                    .clicked()
-                {
-                    self.snapshot();
-                    self.input = self.output.clone();
-                    self.output.clear();
-                }
-                if ui
-                    .add_sized([cmd_widths[2], 28.0], egui::Button::new("Copy output"))
-                    .on_hover_text("Copy the Output box contents to the clipboard.")
-                    .clicked()
-                {
-                    ui.ctx().copy_text(self.output.clone());
-                    self.status = "Output copied".into();
-                }
-                if ui
-                    .add_sized([cmd_widths[3], 28.0], egui::Button::new("\u{21A9} Undo"))
-                    .on_hover_text("Undo the last whole action (Run, Clear, chaining, drops).")
-                    .clicked()
-                {
-                    self.undo();
-                }
-                if ui
-                    .add_sized([cmd_widths[4], 28.0], egui::Button::new("\u{21AA} Redo"))
-                    .on_hover_text("Redo an action you undid.")
-                    .clicked()
-                {
-                    self.redo();
-                }
-                if ui
-                    .add_sized(
-                        [cmd_widths[5], 28.0],
-                        egui::Button::new(egui::RichText::new("Clear").color(REDT)),
-                    )
-                    .on_hover_text(
-                        "Clear the Input, Parameter and Output boxes. Undo can bring them back.",
-                    )
-                    .clicked()
-                {
-                    self.snapshot();
-                    self.input.clear();
-                    self.output.clear();
-                    self.param.clear();
-                    self.status.clear();
-                }
-            });
-            self.file_buttons(ui);
-            ui.add_space(4.0);
-        });
-
-        // ===== History rail (Tools view, Terminal design) =====
-        if self.view == View::Tools && self.show_history {
+        if self.show_history {
             egui::SidePanel::right("history")
                 .resizable(false)
-                .default_width(300.0)
+                .exact_width(ui_layout::HISTORY_WIDTH)
+                .frame(
+                    egui::Frame::new()
+                        .fill(RAIL)
+                        .inner_margin(egui::Margin::same(10)),
+                )
                 .show(ctx, |ui| {
                     self.history_ui(ui);
                 });
         }
 
-        // ===== Middle panel: selected tool + input/output =====
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // Work tabs: several jobs side by side, each with its own state.
-            // The row scrolls sideways, so many tabs never get cut off.
-            let mut tab_action: Option<(usize, char)> = None;
-            egui::ScrollArea::horizontal()
-                .id_salt("worktabs")
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                for (n, tab) in self.tabs.iter().enumerate() {
-                    let name = tab
-                        .tool
-                        .and_then(|i| self.ops.get(i))
-                        .map(|o| o.name)
-                        .unwrap_or("New tab");
+        egui::TopBottomPanel::bottom("commands")
+            .frame(
+                egui::Frame::new()
+                    .fill(SURFACE)
+                    .inner_margin(egui::Margin::same(10)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
-                        .add(egui::Button::new(name).selected(n == self.tab_active))
-                        .on_hover_text("Switch to this work tab. Each tab keeps its own tool and text.")
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Run  Ctrl+Enter")
+                                    .color(egui::Color32::BLACK)
+                                    .strong(),
+                            )
+                            .fill(GREEN),
+                        )
+                        .on_hover_text("Run the selected tool")
                         .clicked()
                     {
-                        tab_action = Some((n, 's'));
+                        self.run_selected();
                     }
-                    if ui.small_button("\u{2715}").on_hover_text("Close this work tab").clicked() {
-                        tab_action = Some((n, 'x'));
+                    if ui.button("Copy output").clicked() {
+                        ui.ctx().copy_text(self.output.clone());
+                        self.status = "Output copied".into();
                     }
-                }
-                if ui.button("\u{FF0B} Tab").on_hover_text("Open a new work tab").clicked() {
-                    tab_action = Some((usize::MAX, 'n'));
-                }
-                    });
-                });
-            match tab_action {
-                Some((_, 'n')) => {
-                    self.stash_tab();
-                    self.tabs.push(WorkTab {
-                        tool: self.selected,
-                        ..Default::default()
-                    });
-                    let n = self.tabs.len() - 1;
-                    self.load_tab(n);
-                }
-                Some((n, 'x')) => {
-                    if self.tabs.len() > 1 {
-                        self.tabs.remove(n);
-                        let next = self.tab_active.min(self.tabs.len() - 1);
-                        self.tab_active = usize::MAX;
-                        self.load_tab(next);
-                    } else {
-                        self.tabs[0] = WorkTab {
-                            tool: self.selected,
-                            ..Default::default()
-                        };
-                        self.input.clear();
-                        self.param.clear();
+                    if ui
+                        .button("Output → Input")
+                        .on_hover_text("Use output as input to another tool")
+                        .clicked()
+                    {
+                        self.snapshot();
+                        self.input = self.output.clone();
                         self.output.clear();
                     }
-                }
-                Some((n, 's')) => self.load_tab(n),
-                _ => {}
-            }
-            if ui
-                .checkbox(&mut self.paste_autorun, "\u{26A1} Auto-run on paste")
-                .changed()
-            {
-                self.settings_dirty = true;
-            }
-            ui.separator();
-            let Some(idx) = self.selected else {
-                ui.label("Pick a tool from the category menus above.");
-                return;
-            };
-            let op = self.ops[idx];
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(op.name.to_uppercase())
-                        .strong()
-                        .size(17.0)
-                        .color(GREEN),
-                );
-                let is_fav = self.favorites.iter().any(|id| id == op.id);
-                let star = if is_fav {
-                    "\u{2605} In Favorites \u{2014} click to remove"
-                } else {
-                    "\u{2606} Add to Favorites"
-                };
-                if ui.button(star).on_hover_text("Add or remove this tool from the \u{2605} Favorites category.").clicked() {
-                    if is_fav {
-                        self.favorites.retain(|id| id != op.id);
-                    } else {
-                        self.favorites.push(op.id.to_string());
+                    if ui.button("Undo").clicked() {
+                        self.undo();
                     }
-                    self.settings_dirty = true;
-                }
-            });
-            ui.label(
-                egui::RichText::new(format!("[{}]  id: {}", op.category, op.id))
-                    .weak()
-                    .small(),
-            );
-            ui.label(op.description);
-            // DISPLAY box (Terminal design): the one-line instruction for
-            // the current tool, mirroring CalcDex's display panel.
-            egui::Frame::new()
-                .stroke(egui::Stroke::new(1.0_f32, LINE))
-                .inner_margin(egui::Margin::same(10))
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "DISPLAY \u{2014} {}",
-                            op.name.to_uppercase()
-                        ))
-                        .weak()
-                        .small(),
-                    );
-                    let line = match op.param_hint {
-                        Some(hint) => format!(
-                            "Fill in INPUT and the PARAMETER (format: {hint}), then press RUN (or Ctrl+Enter)."
-                        ),
-                        None => {
-                            "Type or paste in INPUT, then press RUN (or Ctrl+Enter).".to_string()
-                        }
-                    };
-                    ui.label(line);
-                });
-            ui.add_space(4.0);
-            // Smart paste: if the input looks like a known kind of data,
-            // offer the matching tools as one-click chips.
-            if let Some((kind, idxs)) = self.suggestions() {
-                let mut jump: Option<usize> = None;
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("Looks like {kind}:"))
-                            .strong()
-                            .color(GREEN),
-                    );
-                    for i in idxs {
-                        if ui.button(self.ops[i].name).clicked() {
-                            jump = Some(i);
-                        }
+                    if ui.button("Redo").clicked() {
+                        self.redo();
                     }
-                });
-                if let Some(i) = jump {
-                    self.select_tool(i);
-                    self.active_cat = self.ops[i].category.to_string();
-                    self.param.clear();
-                    self.run_selected();
-                }
-            }
-            // Snippet library: reusable inputs, saved between sessions.
-            ui.horizontal(|ui| {
-                ui.label("Snippets:");
-                let names: Vec<&str> = self.snippets.iter().map(|(n, _)| n.as_str()).collect();
-                let mut sel = self.snip_sel.min(names.len().saturating_sub(1));
-                egui::ComboBox::from_id_salt("snip_box")
-                    .selected_text(names.get(sel).copied().unwrap_or("\u{2014} none \u{2014}"))
-                    .show_ui(ui, |ui| {
-                        for (i, n) in names.iter().enumerate() {
-                            ui.selectable_value(&mut sel, i, *n);
-                        }
-                    });
-                self.snip_sel = sel;
-                if ui.button("Insert").clicked() {
-                    if let Some((_, txt)) = self.snippets.get(self.snip_sel) {
-                        let txt = txt.clone();
+                    if ui
+                        .button(egui::RichText::new("Clear").color(REDT))
+                        .on_hover_text("Clear input, parameter and output. Undo can restore them.")
+                        .clicked()
+                    {
                         self.snapshot();
-                        self.input = txt;
+                        self.input.clear();
+                        self.output.clear();
+                        self.param.clear();
+                        self.status.clear();
                     }
-                }
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.snip_name)
-                        .desired_width((ui.available_width() - 470.0).max(130.0))
-                        .hint_text("name for Save"),
-                );
-                if ui.button("Save input").clicked() {
-                    let name = if self.snip_name.trim().is_empty() {
-                        format!("Snippet {}", self.snippets.len() + 1)
-                    } else {
-                        self.snip_name.trim().to_string()
-                    };
-                    if let Some(existing) = self.snippets.iter_mut().find(|(n, _)| *n == name) {
-                        existing.1 = self.input.clone();
-                    } else {
-                        self.snippets.push((name, self.input.clone()));
+                    self.file_buttons(ui);
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(&mut self.paste_autorun, "Auto-run on paste")
+                        .changed()
+                    {
+                        self.settings_dirty = true;
                     }
-                    self.settings_dirty = true;
-                    self.status = "Snippet saved".into();
-                }
-                if ui.button("Delete").clicked() && !self.snippets.is_empty() {
-                    let n = self.snip_sel.min(self.snippets.len() - 1);
-                    self.snippets.remove(n);
-                    self.snip_sel = 0;
-                    self.settings_dirty = true;
-                }
-            });
-            ui.add_space(4.0);
-            ui.columns(2, |cols| {
-                cols[0].label(egui::RichText::new("INPUT").color(GREEN).size(11.0));
-                cols[0].add(
-                    egui::TextEdit::multiline(&mut self.input)
-                        .desired_rows(18)
-                        .desired_width(f32::INFINITY)
-                        .code_editor(),
-                );
-                cols[0].add_space(6.0);
-                cols[0].label(egui::RichText::new("PARAMETER").color(GREEN).size(11.0));
-                if let Some(hint) = op.param_hint {
-                    cols[0].add(
-                        egui::TextEdit::singleline(&mut self.param)
-                            .desired_width(f32::INFINITY)
-                            .hint_text(hint),
-                    );
-                    cols[0].label(
-                        egui::RichText::new(format!(
-                            "Format: {hint} \u{2014} separate multiple values with |||"
-                        ))
-                        .small()
-                        .weak(),
-                    );
-                } else {
-                    cols[0].label(
-                        egui::RichText::new("\u{2014} no parameter for this tool \u{2014}").weak(),
-                    );
-                }
-                cols[1].label(egui::RichText::new("OUTPUT").color(GREEN).size(11.0));
-                let mut out = self.output.clone();
-                if cols[1]
-                    .add(
-                        egui::TextEdit::multiline(&mut out)
-                            .desired_rows(18)
-                            .desired_width(f32::INFINITY)
-                            .code_editor(),
-                    )
-                    .changed()
-                {
-                    self.output = out;
-                }
-                cols[1].add_space(6.0);
-                cols[1].label(egui::RichText::new("STATUS").color(GREEN).size(11.0));
-                if !self.status.is_empty() {
-                    let col = if self.status.starts_with('\u{26A0}') {
-                        REDT
+                    if self.status.is_empty() {
+                        ui.label(egui::RichText::new("Ready · local workspace").color(MUTED));
                     } else {
-                        GREEN
-                    };
-                    cols[1].label(egui::RichText::new(&self.status).color(col));
-                }
+                        let error = self.status.starts_with('?') || self.status.starts_with('⚠');
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&self.status).color(if error {
+                                REDT
+                            } else {
+                                GREEN
+                            }))
+                            .truncate(),
+                        )
+                        .on_hover_text(&self.status);
+                    }
+                });
             });
+
+        // The workbench scrolls only when the header or parameter controls
+        // need extra room. Editors retain their own bounded scroll areas.
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let workbench_height = ui.available_height();
+            egui::ScrollArea::vertical()
+                .id_salt("workbench-scroll")
+                .max_height(workbench_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| self.tools_ui(ui, &menu_data, workbench_height));
         });
 
         if self.autorun_pending {
