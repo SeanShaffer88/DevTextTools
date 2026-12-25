@@ -2775,6 +2775,39 @@ impl App {
     }
 }
 
+/// Match the modifiers at each key press, not the final state of this frame.
+/// Taking both shortcuts once before launcher/widgets prevents an accepted
+/// Ctrl+Enter from also selecting a launcher row or being used by a text editor.
+fn take_workbench_shortcuts(ctx: &egui::Context) -> (bool, bool) {
+    let mut launcher = false;
+    let mut run = false;
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            match key {
+                egui::Key::K if modifiers.command || modifiers.ctrl => {
+                    launcher = true;
+                    false
+                }
+                egui::Key::Enter if modifiers.ctrl => {
+                    run = true;
+                    false
+                }
+                _ => true,
+            }
+        });
+    });
+    (launcher, run)
+}
+
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Final save on a clean close: settings + the work
@@ -2864,8 +2897,11 @@ impl eframe::App for App {
             self.session_last_save = Instant::now();
             self.save_session();
         }
+        // Route each shortcut's pressed event once before the launcher and
+        // editors can act on the same Enter or K event.
+        let (launcher_shortcut, run_shortcut) = take_workbench_shortcuts(ctx);
         // Ctrl+K / Cmd+K quick launcher.
-        if ctx.input(|i| (i.modifiers.command || i.modifiers.ctrl) && i.key_pressed(egui::Key::K)) {
+        if launcher_shortcut {
             self.launcher_open = !self.launcher_open;
             if self.launcher_open {
                 self.launcher_query.clear();
@@ -3254,7 +3290,7 @@ impl eframe::App for App {
                 self.run_selected();
             }
         }
-        if ctx.input(|s| s.modifiers.ctrl && s.key_pressed(egui::Key::Enter)) {
+        if run_shortcut {
             self.run_selected();
         }
     }
@@ -3315,6 +3351,117 @@ fn json_tree_node(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shortcut_key(key: egui::Key, modifiers: egui::Modifiers, pressed: bool) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn shortcuts_match_press_modifiers_even_when_frame_modifiers_change() {
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..egui::Modifiers::NONE
+        };
+        let cmd = egui::Modifiers {
+            command: true,
+            mac_cmd: true,
+            ..egui::Modifiers::NONE
+        };
+        for (key, command_only_accepted, expected) in [
+            (egui::Key::K, true, (true, false)),
+            (egui::Key::Enter, false, (false, true)),
+        ] {
+            let cases = [
+                (ctrl, vec![shortcut_key(key, ctrl, true)], expected),
+                (
+                    egui::Modifiers::NONE,
+                    vec![
+                        shortcut_key(key, ctrl, true),
+                        shortcut_key(key, egui::Modifiers::NONE, false),
+                    ],
+                    expected,
+                ),
+                (
+                    ctrl,
+                    vec![shortcut_key(key, egui::Modifiers::NONE, true)],
+                    (false, false),
+                ),
+                (
+                    egui::Modifiers::NONE,
+                    vec![shortcut_key(key, egui::Modifiers::NONE, true)],
+                    (false, false),
+                ),
+                (ctrl, vec![shortcut_key(key, ctrl, false)], (false, false)),
+                (
+                    ctrl,
+                    vec![shortcut_key(key, ctrl, true), shortcut_key(key, ctrl, true)],
+                    expected,
+                ),
+                (
+                    ctrl,
+                    vec![shortcut_key(egui::Key::F1, ctrl, true)],
+                    (false, false),
+                ),
+                (
+                    cmd,
+                    vec![shortcut_key(key, cmd, true)],
+                    if command_only_accepted {
+                        expected
+                    } else {
+                        (false, false)
+                    },
+                ),
+            ];
+            for (modifiers, events, expected) in cases {
+                let ctx = egui::Context::default();
+                let _ = ctx.run(
+                    egui::RawInput {
+                        modifiers,
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        assert_eq!(take_workbench_shortcuts(ctx), expected, "{key:?}");
+                        assert_eq!(take_workbench_shortcuts(ctx), (false, false));
+                    },
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shortcut_dispatch_takes_only_matching_presses_before_launcher_input() {
+        let ctrl = egui::Modifiers::CTRL;
+        let plain = egui::Modifiers::NONE;
+        let ctx = egui::Context::default();
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![
+                    shortcut_key(egui::Key::K, ctrl, true),
+                    shortcut_key(egui::Key::Enter, ctrl, true),
+                    shortcut_key(egui::Key::Enter, plain, true),
+                    shortcut_key(egui::Key::K, plain, false),
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                assert_eq!(take_workbench_shortcuts(ctx), (true, true));
+                assert_eq!(take_workbench_shortcuts(ctx), (false, false));
+                // A normal Enter remains for launcher selection. The accepted
+                // Ctrl+Enter no longer appears as an additional selection.
+                assert_eq!(ctx.input(|i| i.num_presses(egui::Key::Enter)), 1);
+                assert!(!ctx.input(|i| i.key_pressed(egui::Key::K)));
+                assert!(ctx.input(|i| i.key_released(egui::Key::K)));
+            },
+        );
+    }
 
     #[test]
     fn workbench_palette_survives_native_system_theme_changes() {
