@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.SeanShaffer88/devtexttools",
+  "title": "DevTextTools",
+  "description": "Offline Windows text transformations and pipelines with local MCP tool discovery.",
+  "version": "0.9.0",
+  "repository": {
+    "url": "https://github.com/SeanShaffer88/DevTextTools",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/SeanShaffer88/DevTextTools/blob/v0.9.0/README.md#use-devtexttools-from-an-mcp-client"
+}
