@@ -4,7 +4,7 @@ Name "DevTextTools"
 ; The release workflow passes the version with -DAppVersion=x.y.z;
 ; the default below is only for local test builds.
 !ifndef AppVersion
-  !define AppVersion "0.8.0"
+  !define AppVersion "0.9.1"
 !endif
 ; The packaging step sets the output file with -DOUTFILE_NAME=...
 ; (the workflow renames the result to DevTextTools-v{VERSION}-x64-Setup.exe).
