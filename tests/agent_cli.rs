@@ -63,6 +63,48 @@ fn malformed_json_returns_structured_error_and_nonzero_exit() {
 }
 
 #[test]
+fn non_ascii_json_requests_return_valid_structured_responses() {
+    let valid = invoke(
+        &["--request-json"],
+        r#"{"tool":"case-upper","input":"naïve"}"#,
+    );
+    assert!(valid.status.success());
+    let response: Value = serde_json::from_slice(&valid.stdout).expect("valid response JSON");
+    assert_eq!(response["output"], "NAÏVE");
+
+    // Ordinary malformed Unicode JSON must produce a valid error response.
+    let invalid = invoke(&["--request-json"], r#"{"é":"雪","#);
+    assert_eq!(invalid.status.code(), Some(2));
+    let response: Value = serde_json::from_slice(&invalid.stdout).expect("valid error JSON");
+    assert_eq!(response["ok"], false);
+    assert!(response["error"].as_str().is_some());
+}
+
+#[test]
+fn mcp_rejects_overdeep_json_and_continues_with_next_request() {
+    // A small, ordinary nested value beyond the parser's default depth limit.
+    // This is a bounded protocol check, not a vulnerability reproducer.
+    let deep = format!("{}0{}", "[".repeat(140), "]".repeat(140));
+    let input = format!(
+        "{deep}\n{}\n",
+        r#"{"jsonrpc":"2.0","id":"synthetic-雪","method":"ping"}"#
+    );
+    let output = invoke(&["--mcp"], &input);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 protocol response");
+    let messages: Vec<Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON-RPC"))
+        .collect();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["id"], Value::Null);
+    assert_eq!(messages[0]["error"]["code"], -32700);
+    assert_eq!(messages[1]["id"], "synthetic-雪");
+    assert_eq!(messages[1]["result"], serde_json::json!({}));
+}
+
+#[test]
 fn unknown_tool_returns_structured_error_and_nonzero_exit() {
     let output = invoke(
         &["--request-json"],
