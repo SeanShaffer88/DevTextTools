@@ -1,6 +1,6 @@
 # QUALITY.md — historical quality evidence
 
-This scorecard was written for the v0.1.0-era audit. Its test counts, build measurements, and scores are historical evidence, not verification of the current 0.9.0 tree. Anything not run against the current tree is unverified.
+This scorecard was written for the v0.1.0-era audit. Its test counts, build measurements, and scores are historical evidence, not verification of the current source tree. Anything not run against the current tree is unverified.
 
 | Dimension | Score (0-100) | Evidence |
 |---|---|---|

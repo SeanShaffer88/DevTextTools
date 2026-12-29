@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## [0.9.1]
 
-- Refresh README release links and add eight localized documentation-only quick guides.
+- Security maintenance: require serde_json 1.0.157 or later and lock 1.0.157, addressing [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html), and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html). Exploit reachability in earlier installed binaries has not been established.
+- Add bounded regression checks for Unicode JSON responses and recovery after over-depth JSON at the local MCP boundary.
+- No new tools or data migration. Refresh the README release link and retain eight localized documentation-only quick guides.
+
+Publication requires fresh Windows qualification of the exact installer and portable package.
 
 ## [0.9.0] - 2026-12-11
 
