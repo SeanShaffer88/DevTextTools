@@ -7,6 +7,8 @@ use devtexttools::ops::{run_pipeline, sensitive_tool_id};
 use devtexttools::project_replace::{preview, replace_text, RepHits};
 use devtexttools::{all_ops, fmt_clock, paths, run_op, Op};
 use std::io::Read;
+#[cfg(windows)]
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 mod ui_layout;
@@ -554,26 +556,60 @@ fn cli_purge(args: &[String], uninstall: bool, json: bool) -> i32 {
     0
 }
 
+/// Retain each successfully read system font once for the GUI process.
+/// epaint 0.33 clones owned FontData bytes into its parser, but borrows
+/// static bytes directly. Keep the original bytes in safe static storage.
+/// A failed read is not cached, so a later configuration may retry.
+#[cfg(windows)]
+fn cached_font_bytes(
+    cache: &'static OnceLock<Vec<u8>>,
+    load: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<&'static [u8]> {
+    if cache.get().is_none() {
+        if let Some(bytes) = load() {
+            // A concurrent successful initializer, if any, owns the cache;
+            // the unused Vec is dropped by the ordinary Result path.
+            let _ = cache.set(bytes);
+        }
+    }
+    cache.get().map(Vec::as_slice)
+}
+
 /// The fonts bundled with egui have no glyphs for the fancy-text ranges
 /// (mathematical letters, circled letters) or for a few symbols (check mark,
 /// arrows), so those drew as empty boxes in the field test. On Windows, add
 /// Segoe UI Symbol (and Emoji) as fallback fonts — they ship with Windows.
 #[cfg(windows)]
 fn configure_fonts(ctx: &egui::Context) {
+    static CASCADIA_MONO: OnceLock<Vec<u8>> = OnceLock::new();
+    static CASCADIA_CODE: OnceLock<Vec<u8>> = OnceLock::new();
+    static CONSOLAS: OnceLock<Vec<u8>> = OnceLock::new();
+    static SEGOE_UI: OnceLock<Vec<u8>> = OnceLock::new();
+    static SEGOE_SYMBOL: OnceLock<Vec<u8>> = OnceLock::new();
+    static SEGOE_EMOJI: OnceLock<Vec<u8>> = OnceLock::new();
+
     let mut fonts = egui::FontDefinitions::default();
     let mut added = false;
     // Terminal design: prefer a monospace UI font (Cascadia Mono ships with
     // Windows Terminal / Windows 11; Consolas is on every Windows).
     let mut mono_names: Vec<String> = Vec::new();
-    for (name, path) in [
-        ("cascadia-mono", "C:\\Windows\\Fonts\\CascadiaMono.ttf"),
-        ("cascadia-code", "C:\\Windows\\Fonts\\CascadiaCode.ttf"),
-        ("consolas", "C:\\Windows\\Fonts\\consola.ttf"),
+    for (name, path, cache) in [
+        (
+            "cascadia-mono",
+            "C:\\Windows\\Fonts\\CascadiaMono.ttf",
+            &CASCADIA_MONO,
+        ),
+        (
+            "cascadia-code",
+            "C:\\Windows\\Fonts\\CascadiaCode.ttf",
+            &CASCADIA_CODE,
+        ),
+        ("consolas", "C:\\Windows\\Fonts\\consola.ttf", &CONSOLAS),
     ] {
-        if let Ok(bytes) = std::fs::read(path) {
+        if let Some(bytes) = cached_font_bytes(cache, || std::fs::read(path).ok()) {
             fonts.font_data.insert(
                 name.to_owned(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+                std::sync::Arc::new(egui::FontData::from_static(bytes)),
             );
             mono_names.push(name.to_owned());
             added = true;
@@ -588,10 +624,12 @@ fn configure_fonts(ctx: &egui::Context) {
             fam.insert(0, n.clone());
         }
     }
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+    if let Some(bytes) = cached_font_bytes(&SEGOE_UI, || {
+        std::fs::read(r"C:\Windows\Fonts\segoeui.ttf").ok()
+    }) {
         fonts.font_data.insert(
             "segoe-ui".into(),
-            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            std::sync::Arc::new(egui::FontData::from_static(bytes)),
         );
         fonts
             .families
@@ -600,14 +638,22 @@ fn configure_fonts(ctx: &egui::Context) {
             .insert(0, "segoe-ui".into());
         added = true;
     }
-    for (name, path) in [
-        ("segoe-symbol", "C:\\Windows\\Fonts\\seguisym.ttf"),
-        ("segoe-emoji", "C:\\Windows\\Fonts\\seguiemj.ttf"),
+    for (name, path, cache) in [
+        (
+            "segoe-symbol",
+            "C:\\Windows\\Fonts\\seguisym.ttf",
+            &SEGOE_SYMBOL,
+        ),
+        (
+            "segoe-emoji",
+            "C:\\Windows\\Fonts\\seguiemj.ttf",
+            &SEGOE_EMOJI,
+        ),
     ] {
-        if let Ok(bytes) = std::fs::read(path) {
+        if let Some(bytes) = cached_font_bytes(cache, || std::fs::read(path).ok()) {
             fonts.font_data.insert(
                 name.to_owned(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+                std::sync::Arc::new(egui::FontData::from_static(bytes)),
             );
             for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
                 fonts
@@ -3351,6 +3397,26 @@ fn json_tree_node(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn cached_font_bytes_retries_failure_and_reuses_success() {
+        static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+
+        assert!(cached_font_bytes(&CACHE, || None).is_none());
+        let first = cached_font_bytes(&CACHE, || Some(vec![1, 2, 3]))
+            .expect("synthetic bytes available on retry");
+        let again = cached_font_bytes(&CACHE, || panic!("successful cache must not reload"))
+            .expect("cached synthetic bytes");
+        assert_eq!(first, &[1, 2, 3]);
+        assert!(std::ptr::eq(first, again));
+
+        let shared = egui::FontData::from_static(first);
+        let original = egui::FontData::from_owned(first.to_vec());
+        assert_eq!(shared, original);
+        assert!(matches!(&shared.font, std::borrow::Cow::Borrowed(_)));
+        assert!(std::ptr::eq(first, shared.font.as_ref()));
+    }
 
     fn shortcut_key(key: egui::Key, modifiers: egui::Modifiers, pressed: bool) -> egui::Event {
         egui::Event::Key {
