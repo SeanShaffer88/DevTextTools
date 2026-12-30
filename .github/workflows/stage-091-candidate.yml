@@ -78,17 +78,23 @@ jobs:
           curl.exe --fail --location --silent --show-error --proto "=https" --proto-redir "=https" --connect-timeout 15 --max-time 180 --output $nsisArchive "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
           if ((Get-FileHash $nsisArchive -Algorithm SHA256).Hash -ne $env:NSIS_SHA256) { throw "NSIS identity mismatch" }
           & $seven x $nsisArchive "-o$stage/nsis" -y | Out-Null
-          $nsis = @(Get-ChildItem "$stage/nsis" -Recurse -File -Filter makensis.exe)
-          if ($nsis.Count -ne 1) { throw "Expected one NSIS compiler" }
-          $nsisVersion = & $nsis[0].FullName /VERSION
+          # Portable NSIS contains a root launcher and the actual compiler
+          # in Bin, as in its own installer definition. Select the latter.
+          $nsisHome = "$stage/nsis/nsis-3.13"
+          $nsisPath = "$nsisHome/Bin/makensis.exe"
+          if (-not (Test-Path $nsisPath -PathType Leaf)) { throw "NSIS Bin compiler missing" }
+          $nsis = Get-Item -LiteralPath $nsisPath
+          $env:NSISDIR = $nsisHome
+          "NSISDIR=$nsisHome" >> $env:GITHUB_ENV
+          $nsisVersion = & $nsis.FullName /VERSION
           if (($nsisVersion -join ' ') -notmatch 'v?3\.13') { throw "Wrong NSIS version" }
           $nsisVersion | Set-Content "$stage/evidence/nsis-version.txt"
-          "DTT_MAKENSIS=$($nsis[0].FullName)" >> $env:GITHUB_ENV
+          "DTT_MAKENSIS=$($nsis.FullName)" >> $env:GITHUB_ENV
           # rustup verifies the official distribution manifest component hashes.
           rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --target x86_64-pc-windows-gnu
           & rustup run $env:RUST_TOOLCHAIN rustc -vV | Set-Content "$stage/evidence/rust-version.txt"
           & rustup run $env:RUST_TOOLCHAIN cargo -V | Set-Content "$stage/evidence/cargo-version.txt"
-          (Get-FileHash -LiteralPath @($gcc[0].FullName,$nsis[0].FullName,$seven) -Algorithm SHA256 | Select-Object Path,Hash | ConvertTo-Json) | Set-Content "$stage/evidence/tool-hashes.json"
+          (Get-FileHash -LiteralPath @($gcc[0].FullName,$nsis.FullName,$seven) -Algorithm SHA256 | Select-Object Path,Hash | ConvertTo-Json) | Set-Content "$stage/evidence/tool-hashes.json"
       - name: Build both exact GNU release executables once
         shell: pwsh
         run: |
