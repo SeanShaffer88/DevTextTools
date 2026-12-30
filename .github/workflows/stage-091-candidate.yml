@@ -105,7 +105,7 @@ jobs:
           $prefix = "$bin/x86_64-w64-mingw32-windres.exe"
           $plain = "$bin/windres.exe"
           $actual = (Get-Command x86_64-w64-mingw32-windres.exe -ErrorAction Stop).Source
-          if ($actual -ne $prefix) { throw "Unexpected resolved resource compiler $actual" }
+          if ([IO.Path]::GetFullPath($actual) -ne [IO.Path]::GetFullPath($prefix)) { throw "Unexpected resolved resource compiler $actual" }
           & $prefix --version
           if ($LASTEXITCODE -ne 0) { throw "Resource compiler cannot run" }
           $manifest = (Get-Location).Path
