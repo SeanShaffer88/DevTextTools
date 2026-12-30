@@ -27,3 +27,32 @@ The pinned eframe/egui 0.33.3 uses Glow and AccessKit; default multisampling, de
 Only after phase evidence, trial a separate conservative font candidate: keep preferred first available mono face plus necessary fallbacks; investigate deferred loading of heavy additional fonts only when the rendered input/output/labels actually require their glyph coverage. Keep font fallback ordering deterministic; do not remove symbol/emoji coverage, disable AccessKit or IME, change renderer or weaken accessibility. Compare the same test fixture blank and after ASCII, mathematical/fancy-letter, combining mark, non-Latin, emoji, current approved dark UI labels/check marks/arrows, and symbol text. Verify no missing-glyph boxes, fallback/render differences outside approved behavior, no font hot-swap flicker or lost focus/selection, Ctrl+K/Ctrl+Enter/Tab/Shift+Tab, IME composition/commit, keyboard-only interaction and screen-reader access where supported. Measure first-use latency and post-fallback steady memory; initial idle savings must not hide an unbounded allocation or a broken feature. Test actual supported Windows font availability/fallback variants before claiming coverage. If driver/context baseline already consumes the 40 MB budget, a separate native UI architecture decision or explicit product-tier/budget decision is necessary; do not silently waive the gate.
 
 No source changes to font handling in this branch. No compile/VM execution yet.
+
+## Hosted staging and guest capture (diagnostic only)
+
+The branch-scoped workflow `stage-memory-diagnostic-091.yml` checks out the exact reviewed instrumentation source (3cbe88b7d505d4d5cc272f661ec59a9fb5325216, parent e47ff8c). The workflow itself is a separate commit. Its push trigger is restricted to the diagnostic branch and its own file. It uses the same pinned Windows 2025 runner label, Rust 1.99.1, WinLibs GCC 16.2.0 archive and GNU static-CRT settings as hosted candidate run 52701199260. It verifies the archive and compiler identities, checks both feature configurations, runs the one diagnostic unit test, and builds only the feature-enabled optimized GUI. The PE must remain x64 Windows GUI with valid icon resources and system DLL imports only. The upload is a distinct diagnostic artifact with one deliberately named diagnostic EXE, exact executable hash, source/tree/workflow identity, compiler receipts, PE inspection and focused test evidence. No installer, portable release ZIP, normal candidate files, tags or releases are created. The prior normal GUI is the control, unchanged.
+
+For guest evidence, start the known exact diagnostic image with .NET `System.Diagnostics.ProcessStartInfo` in the isolated QA user's interactive session. Redirect both output streams (not the app subsystem), set the synthetic fixture as the working directory, and use the same reviewed isolated-profile/data setup as the original GUI qualification. The essential launch mechanism in PowerShell is:
+
+```powershell
+# $verifiedExe and $ownedFixture are existing, checked synthetic-only paths
+# within the approved isolated guest. Never run on production user data.
+$start = New-Object System.Diagnostics.ProcessStartInfo
+$start.FileName = $verifiedExe
+$start.WorkingDirectory = $ownedFixture
+$start.UseShellExecute = $false
+$start.RedirectStandardError = $true
+$start.RedirectStandardOutput = $true
+$start.EnvironmentVariables.Remove("DEVTEXTTOOLS_MEMORY_DIAGNOSTICS")
+# For the opt-in run only:
+$start.EnvironmentVariables["DEVTEXTTOOLS_MEMORY_DIAGNOSTICS"] = "1"
+$process = [System.Diagnostics.Process]::Start($start)
+$stderr = $process.StandardError.ReadToEndAsync()
+$stdout = $process.StandardOutput.ReadToEndAsync()
+# Observer continues while the GUI is open. Bind its exact PID/path, exercise
+# the synthetic UI, sample counters on schedule, and close the GUI normally.
+# After verified normal close, retrieve the completed tasks only; do not block
+# the GUI while it is running. Retain only validated fixed-schema marker rows.
+```
+
+Use the same mechanism without setting the final environment entry for the opt-out control. The original normal artifact additionally has no feature at all. The GUI subsystem remains Windows GUI and no console attachment or parent-session environment change is required: the parent supplies inherited standard handles. Successful capture is not guaranteed by compilation, and on Windows a GUI program without inherited standard handles can silently discard Rust stderr output. Require the exact phase sequence from the real guest before trusting this route. Reject non-marker output from the structured phase record; do not copy arbitrary logs outside the isolated fixture. The example intentionally does not start a process by itself or replace the approved guest transport/identity/normal-close procedure.
