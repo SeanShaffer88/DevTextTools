@@ -1,0 +1,168 @@
+name: Stage DevTextTools 0.9.1 stack-floor diagnostic (not a release)
+
+# A separately authorized single-purpose stage branch push, never main.
+# Source bindings remain invalid until a reviewed diagnostic source commit exists.
+on:
+  push:
+    branches: [stage/devtexttools-091-stack-floor-20261230]
+    paths: ['.github/workflows/stage-stack-floor-091.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devtexttools-091-stack-floor-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.repository == 'SeanShaffer88/DevTextTools' && github.event_name == 'push' && github.ref == 'refs/heads/stage/devtexttools-091-stack-floor-20261230'
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      SOURCE_SHA: '00a94c4f74332d81a1c3a437edcde8acaa1d29fb'
+      SOURCE_TREE: '6c83bc50087f4e8b3c3ea733ac29e8399b2943df'
+      BASE_SHA: 'e3ff2c733ba80e54d183d4493553626f926c92a8'
+      RUST_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+      VERSION: '0.9.1'
+      MINGW_SHA256: 'e74df1e528fe6506646edb1c1b06de3e9a78fbb79b45dad6e284161bba4138fb'
+      GCC_SHA256: 'b7ec2c871c88a7ac6e5b91c2bcc48408d98a6b0befd37f4920a71258e10bd716'
+      WINDRES_SHA256: '6a5c47d72033be986a9bed6e116ba28ed2fe8600099ca7eb55249b793521dad8'
+      OBJDUMP_SHA256: 'c27d8e83f2db3a05178d25e6150d8dea39fb771cf9f3056c550d0254938b4175'
+      AR_SHA256: '3e52422ef3988de689b25072d038697e17c15706e5002a5f9fa5b60e5c41d04f'
+      RUSTC_SHA256: 'ba03e3ba03a73d9fef19ab3659140f94b43615ec1d587fe9befc9aed3bd5aa72'
+      CARGO_SHA256: 'aa5b8980be3681899fde765ba47e2ed361463ae9dd8ee7cd1963c18d23743a0f'
+      LOCK_SHA256: '36156e122171f477637cc100af4a1c25738c035859f3e963efdec757c6e56630'
+      CONFIG_SHA256: '80724c122c083c90312441604992bf265e4ed5abc4c9a76b6fe10bf1fb276189'
+    steps:
+      - name: Require reviewed source identifiers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:SOURCE_TREE -cnotmatch '^[0-9a-f]{40}$' -or $env:SOURCE_SHA -eq $env:BASE_SHA) {
+            throw "Diagnostic source bindings must be reviewed before staging"
+          }
+      - name: Check out exact diagnostic stage tip
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Verify stage-only descendant and exact diagnostic source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA -or (git rev-parse 'HEAD^') -ne $env:SOURCE_SHA -or (git rev-parse 'HEAD^^') -ne $env:BASE_SHA) { throw "Unexpected stage/source history" }
+          $stageFiles = @(git diff --name-only 'HEAD^' HEAD)
+          if ($stageFiles.Count -ne 1 -or $stageFiles[0] -cne '.github/workflows/stage-stack-floor-091.yml') { throw "Stage commit must add only this workflow" }
+          git checkout --detach $env:SOURCE_SHA
+          if ((git rev-parse HEAD) -ne $env:SOURCE_SHA -or (git rev-parse 'HEAD^{tree}') -ne $env:SOURCE_TREE -or (git rev-parse 'HEAD^') -ne $env:BASE_SHA) { throw "Wrong diagnostic source" }
+          if (git status --porcelain) { throw "Source is not clean" }
+          $actual = @(git diff --name-only $env:BASE_SHA $env:SOURCE_SHA | Sort-Object)
+          $expected = @('Cargo.toml','src/main.rs','src/stack_floor.rs' | Sort-Object)
+          if (Compare-Object $actual $expected) { throw "Diagnostic source changed unexpected files" }
+          if ((Get-Content .project-tier -Raw).Trim() -ne "t3") { throw "Unexpected project tier" }
+          if ((Get-FileHash Cargo.lock).Hash -ne $env:LOCK_SHA256 -or (Get-FileHash .cargo/config.toml).Hash -ne $env:CONFIG_SHA256) { throw "Locked dependency or static CRT file changed" }
+          if ((Get-Content .cargo/config.toml -Raw) -notmatch 'target-feature=\+crt-static') { throw "Static CRT setting missing" }
+      - name: Provision prior pinned GNU static-CRT toolchain on temporary runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = Join-Path $env:RUNNER_TEMP "devtexttools-091-stack-floor"
+          if (Test-Path $stage) { throw "Diagnostic stage already exists" }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          New-Item -ItemType Directory -Path "$stage/artifact" | Out-Null
+          $seven = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $seven -PathType Leaf)) { throw "Runner 7-Zip missing" }
+          $archive = Join-Path $stage "mingw.7z"
+          curl.exe --fail --location --silent --show-error --proto "=https" --proto-redir "=https" --connect-timeout 15 --max-time 300 --output $archive "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-msvcrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64msvcrt-14.0.0-r3.7z"
+          if ((Get-Item $archive).Length -ne 111781404 -or (Get-FileHash $archive).Hash -ne $env:MINGW_SHA256) { throw "WinLibs identity mismatch" }
+          & $seven x $archive "-o$stage/mingw" -y | Out-Null
+          $gcc = @(Get-ChildItem "$stage/mingw" -Recurse -File -Filter x86_64-w64-mingw32-gcc.exe)
+          if ($gcc.Count -ne 1 -or (Get-FileHash $gcc[0].FullName).Hash -ne $env:GCC_SHA256) { throw "Prefixed GCC identity mismatch" }
+          $bin = $gcc[0].Directory.FullName
+          $pins = @{gcc=$env:GCC_SHA256;windres=$env:WINDRES_SHA256;objdump=$env:OBJDUMP_SHA256;ar=$env:AR_SHA256}
+          foreach ($name in @("gcc","windres","objdump","ar")) {
+            $prefixed = "$bin/x86_64-w64-mingw32-$name.exe"
+            if (-not (Test-Path $prefixed -PathType Leaf)) {
+              $plain = "$bin/$name.exe"
+              if (-not (Test-Path $plain -PathType Leaf)) { throw "Missing MinGW tool: $name" }
+              Copy-Item -LiteralPath $plain -Destination $prefixed
+              if ((Get-FileHash $plain).Hash -ne (Get-FileHash $prefixed).Hash) { throw "MinGW tool copy mismatch: $name" }
+            }
+            if ((Get-FileHash $prefixed).Hash -ne $pins[$name]) { throw "MinGW tool pin mismatch: $name" }
+          }
+          $gccVersion = & $gcc[0].FullName --version
+          if ($gccVersion[0] -notmatch '16\.2\.0') { throw "Wrong GCC version" }
+          $gccVersion | Set-Content "$stage/artifact/gcc-version.txt"
+          $bin >> $env:GITHUB_PATH
+          "DTT_STACK_STAGE=$stage" >> $env:GITHUB_ENV
+          "DTT_MINGW_BIN=$bin" >> $env:GITHUB_ENV
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$($gcc[0].FullName)" >> $env:GITHUB_ENV
+          "CC_x86_64_pc_windows_gnu=$($gcc[0].FullName)" >> $env:GITHUB_ENV
+          "AR_x86_64_pc_windows_gnu=$bin/x86_64-w64-mingw32-ar.exe" >> $env:GITHUB_ENV
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --target x86_64-pc-windows-gnu
+          (& rustup run $env:RUST_TOOLCHAIN rustc -vV) | Set-Content "$stage/artifact/rust-version.txt"
+          (& rustup run $env:RUST_TOOLCHAIN cargo -V) | Set-Content "$stage/artifact/cargo-version.txt"
+          if ((Get-Content "$stage/artifact/rust-version.txt" -Raw) -notmatch 'commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67') { throw "Rust compiler identity mismatch" }
+          $rustc = (& rustup which --toolchain $env:RUST_TOOLCHAIN rustc).Trim()
+          $cargo = (& rustup which --toolchain $env:RUST_TOOLCHAIN cargo).Trim()
+          if ((Get-FileHash $rustc).Hash -ne $env:RUSTC_SHA256 -or (Get-FileHash $cargo).Hash -ne $env:CARGO_SHA256) { throw "Rust tool binary identity mismatch" }
+          $tools = @("$bin/x86_64-w64-mingw32-gcc.exe","$bin/x86_64-w64-mingw32-windres.exe","$bin/x86_64-w64-mingw32-objdump.exe","$bin/x86_64-w64-mingw32-ar.exe",$seven,$rustc,$cargo)
+          @(Get-FileHash -LiteralPath $tools | Select-Object @{n="name";e={Split-Path $_.Path -Leaf}},@{n="sha256";e={$_.Hash.ToLowerInvariant()}}) | ConvertTo-Json | Set-Content "$stage/artifact/tool-hashes.json"
+      - name: Default feature-off compile check then exact diagnostic GUI build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = $env:DTT_STACK_STAGE
+          $meta = rustup run $env:RUST_TOOLCHAIN cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $pkg = @($meta.packages | Where-Object { $_.name -eq 'devtexttools' })
+          if ($pkg.Count -ne 1 -or $pkg[0].version -ne $env:VERSION) { throw "Unexpected package" }
+          $features = @($pkg[0].features.PSObject.Properties.Name)
+          if ($features.Count -ne 1 -or $features[0] -cne 'stack-floor-diagnostic' -or @($pkg[0].features.'stack-floor-diagnostic').Count -ne 0) { throw "Diagnostic must be opt-in and dependency-free" }
+          # Feature-off check uses actual default feature selection, never all-features.
+          rustup run $env:RUST_TOOLCHAIN cargo check --release --locked --target x86_64-pc-windows-gnu --bin DevTextTools
+          # Feature-on is deliberately only a diagnostic, not a release executable.
+          rustup run $env:RUST_TOOLCHAIN cargo build --release --locked --target x86_64-pc-windows-gnu --bin DevTextTools --no-default-features --features stack-floor-diagnostic
+          git diff --exit-code
+          git diff --cached --exit-code
+          if (git status --porcelain -uno) { throw "Tracked source changed during compile" }
+          if ((Get-FileHash Cargo.lock).Hash -ne $env:LOCK_SHA256 -or (Get-FileHash .cargo/config.toml).Hash -ne $env:CONFIG_SHA256) { throw "Build changed lock/config" }
+          $bin = "target/x86_64-pc-windows-gnu/release/DevTextTools.exe"
+          $objdump = "$env:DTT_MINGW_BIN/x86_64-w64-mingw32-objdump.exe"
+          if (((& $objdump -f $bin) -join ' ') -notmatch 'pei-x86-64') { throw "Not x64 PE" }
+          $pe = & $objdump -p $bin
+          $pe | Set-Content "$stage/artifact/stack-floor-pe.txt"
+          $imports = @($pe | ForEach-Object { if ($_ -match 'DLL Name:\s*(\S+)') { $Matches[1] } })
+          if ($imports.Count -eq 0 -or ($imports -match '^(libgcc|libstdc\+\+|libwinpthread|libssp|libatomic|libgomp)')) { throw "Compiler-runtime import or unreadable imports" }
+          foreach ($dll in $imports) {
+            if ($dll -notmatch '^(api-ms-win-|ext-ms-win-)' -and -not (Test-Path "$env:SystemRoot/System32/$dll" -PathType Leaf)) { throw "Non-system import $dll" }
+          }
+          if (($pe -join "`n") -notmatch '(?im)^Subsystem\s+0*2\s+\(Windows GUI\)' -or ($pe -join "`n") -notmatch '(?im)Entry:\s+ID:\s+0x0*3\b' -or ($pe -join "`n") -notmatch '(?im)Entry:\s+ID:\s+0x0*e\b') { throw "GUI subsystem or icon resources missing" }
+          $name = "DevTextTools-0.9.1-x64-STACK-FLOOR-DIAGNOSTIC-NOT-RELEASE.exe"
+          $artifact = "$stage/artifact/$name"
+          Copy-Item -LiteralPath $bin -Destination $artifact
+          $hash = (Get-FileHash -LiteralPath $artifact).Hash.ToLowerInvariant()
+          if ($hash -ne (Get-FileHash -LiteralPath $bin).Hash) { throw "Artifact copy mismatch" }
+          "$hash  $name" | Set-Content "$stage/artifact/STACK-FLOOR-SHA256.txt" -Encoding ascii
+          [ordered]@{
+            schema=1;qualification="hosted-stack-floor-diagnostic-gui-only";native_client_qualified=$false;release_eligible=$false;native_memory_qualified=$false
+            source_sha=$env:SOURCE_SHA;source_tree=$env:SOURCE_TREE;base_sha=$env:BASE_SHA;workflow_sha=$env:GITHUB_WORKFLOW_SHA
+            run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;runner_os=$env:RUNNER_OS;image_os=$env:ImageOS;image_version=$env:ImageVersion
+            version=$env:VERSION;rust_toolchain=$env:RUST_TOOLCHAIN;mingw_archive_sha256=$env:MINGW_SHA256;target="x86_64-pc-windows-gnu";static_crt=$true
+            feature="stack-floor-diagnostic";feature_off_default_compile_checked=$true;all_features_used=$false;tests_run=$false
+            cargo_lock_sha256=(Get-FileHash Cargo.lock).Hash.ToLowerInvariant();cargo_config_sha256=(Get-FileHash .cargo/config.toml).Hash.ToLowerInvariant()
+            executable=[ordered]@{name=$name;size=(Get-Item $artifact).Length;sha256=$hash;imports=$imports}
+            gates_remaining=@("actual matched full/floor native memory diagnostic","native GUI and accessibility qualification","absolute idle memory requirement","normal final release qualification")
+          } | ConvertTo-Json -Depth 8 | Set-Content "$stage/artifact/stack-floor-receipt.json"
+      - name: Upload distinct diagnostic GUI and receipts only
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: devtexttools-091-stack-floor-diagnostic-not-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.DTT_STACK_STAGE }}/artifact/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
