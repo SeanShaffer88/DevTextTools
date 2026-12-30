@@ -12,6 +12,10 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 mod ui_layout;
+#[cfg(all(windows, feature = "stack-floor-diagnostic"))]
+mod stack_floor;
+#[cfg(all(not(windows), feature = "stack-floor-diagnostic"))]
+compile_error!("The stack-floor diagnostic is Windows only.");
 
 type ToolCategory = (&'static str, Vec<(usize, &'static str)>);
 
@@ -199,6 +203,12 @@ impl App {
     }
 }
 
+#[cfg(all(windows, feature = "stack-floor-diagnostic"))]
+fn main() -> eframe::Result<()> {
+    stack_floor::run()
+}
+
+#[cfg(not(feature = "stack-floor-diagnostic"))]
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {

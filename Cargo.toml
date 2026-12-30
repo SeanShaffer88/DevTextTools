@@ -21,6 +21,9 @@ path = "src/main.rs"
 name = "devtexttools-cli"
 path = "src/bin/devtexttools-cli.rs"
 
+[features]
+stack-floor-diagnostic = []
+
 [dependencies]
 lopdf = "0.46"
 base64 = "0.22"
