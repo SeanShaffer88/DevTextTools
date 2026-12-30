@@ -1,0 +1,178 @@
+name: Stage DevTextTools 0.9.1 candidate (no publication)
+
+# One reviewed security candidate. This workflow cannot create or attach a
+# release; a later Windows 11 client test must qualify these exact downloads.
+on:
+  push:
+    branches: [stage/devtexttools-091-candidate-20261230]
+    paths: ['.github/workflows/stage-091-candidate.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devtexttools-091-candidate-stage
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.repository == 'SeanShaffer88/DevTextTools' && github.ref == 'refs/heads/stage/devtexttools-091-candidate-20261230'
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      SOURCE_SHA: '63837e662d603187c5c170e376f77707bc6ad0ef'
+      SOURCE_TREE: '25167787dfd2aa0a267d8f0be46861f9ef1c2031'
+      RUST_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+      VERSION: '0.9.1'
+      MINGW_SHA256: 'e74df1e528fe6506646edb1c1b06de3e9a78fbb79b45dad6e284161bba4138fb'
+      NSIS_SHA256: 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+    steps:
+      - name: Check out the exact previously CI-tested application source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: '63837e662d603187c5c170e376f77707bc6ad0ef'
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify source and provision pinned toolchain in runner only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -ne $env:SOURCE_SHA -or (git rev-parse 'HEAD^{tree}') -ne $env:SOURCE_TREE) { throw "Wrong source" }
+          if (git status --porcelain) { throw "Source is not clean" }
+          if ((Get-Content .project-tier -Raw).Trim() -ne "t3") { throw "Unexpected project tier" }
+          $stage = Join-Path $env:RUNNER_TEMP "devtexttools-091-stage"
+          if (Test-Path $stage) { throw "Stage directory already exists" }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          New-Item -ItemType Directory -Path "$stage/evidence","$stage/assets" | Out-Null
+          $seven = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $seven -PathType Leaf)) { throw "Runner 7-Zip missing" }
+          $archive = Join-Path $stage "mingw.7z"
+          curl.exe --fail --location --silent --show-error --proto "=https" --proto-redir "=https" --connect-timeout 15 --max-time 300 --output $archive "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-msvcrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64msvcrt-14.0.0-r3.7z"
+          if ((Get-Item $archive).Length -ne 111781404 -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:MINGW_SHA256) { throw "WinLibs identity mismatch" }
+          & $seven x $archive "-o$stage/mingw" -y | Out-Null
+          $gcc = @(Get-ChildItem "$stage/mingw" -Recurse -File -Filter x86_64-w64-mingw32-gcc.exe)
+          if ($gcc.Count -ne 1) { throw "Expected one prefixed GCC" }
+          $bin = $gcc[0].Directory.FullName
+          foreach ($name in @("gcc","windres","objdump","ar")) {
+            if (-not (Test-Path "$bin/x86_64-w64-mingw32-$name.exe" -PathType Leaf)) { throw "Missing MinGW tool: $name" }
+          }
+          $gccVersion = & $gcc[0].FullName --version
+          if ($gccVersion[0] -notmatch '16\.2\.0') { throw "Wrong GCC version" }
+          $gccVersion | Set-Content "$stage/evidence/gcc-version.txt"
+          $bin >> $env:GITHUB_PATH
+          "DTT_STAGE=$stage" >> $env:GITHUB_ENV
+          "DTT_MINGW_BIN=$bin" >> $env:GITHUB_ENV
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$($gcc[0].FullName)" >> $env:GITHUB_ENV
+          "CC_x86_64_pc_windows_gnu=$($gcc[0].FullName)" >> $env:GITHUB_ENV
+          "AR_x86_64_pc_windows_gnu=$bin/x86_64-w64-mingw32-ar.exe" >> $env:GITHUB_ENV
+          $nsisArchive = Join-Path $stage "nsis.zip"
+          curl.exe --fail --location --silent --show-error --proto "=https" --proto-redir "=https" --connect-timeout 15 --max-time 180 --output $nsisArchive "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+          if ((Get-FileHash $nsisArchive -Algorithm SHA256).Hash -ne $env:NSIS_SHA256) { throw "NSIS identity mismatch" }
+          & $seven x $nsisArchive "-o$stage/nsis" -y | Out-Null
+          $nsis = @(Get-ChildItem "$stage/nsis" -Recurse -File -Filter makensis.exe)
+          if ($nsis.Count -ne 1) { throw "Expected one NSIS compiler" }
+          $nsisVersion = & $nsis[0].FullName /VERSION
+          if (($nsisVersion -join ' ') -notmatch 'v?3\.13') { throw "Wrong NSIS version" }
+          $nsisVersion | Set-Content "$stage/evidence/nsis-version.txt"
+          "DTT_MAKENSIS=$($nsis[0].FullName)" >> $env:GITHUB_ENV
+          # rustup verifies the official distribution manifest component hashes.
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --target x86_64-pc-windows-gnu
+          & rustup run $env:RUST_TOOLCHAIN rustc -vV | Set-Content "$stage/evidence/rust-version.txt"
+          & rustup run $env:RUST_TOOLCHAIN cargo -V | Set-Content "$stage/evidence/cargo-version.txt"
+          (Get-FileHash -LiteralPath @($gcc[0].FullName,$nsis[0].FullName,$seven) -Algorithm SHA256 | Select-Object Path,Hash | ConvertTo-Json) | Set-Content "$stage/evidence/tool-hashes.json"
+      - name: Build both exact GNU release executables once
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $meta = rustup run $env:RUST_TOOLCHAIN cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $pkg = @($meta.packages | Where-Object { $_.name -eq 'devtexttools' })
+          if ($pkg.Count -ne 1 -or $pkg[0].version -ne $env:VERSION) { throw "Wrong package metadata" }
+          rustup run $env:RUST_TOOLCHAIN cargo build --release --locked --target x86_64-pc-windows-gnu --bins
+          git diff --exit-code
+          git diff --cached --exit-code
+      - name: Inspect exact PE files and package with existing NSIS recipe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = $env:DTT_STAGE
+          $version = & "target/x86_64-pc-windows-gnu/release/devtexttools-cli.exe" --version
+          if (($version -join ' ') -notmatch '\b0\.9\.1\b') { throw "Wrong built CLI version" }
+          $version | Set-Content "$stage/evidence/cli-version.txt"
+          $objdump = "$env:DTT_MINGW_BIN/x86_64-w64-mingw32-objdump.exe"
+          $bins = @("DevTextTools.exe","devtexttools-cli.exe")
+          $binaryRows = foreach ($name in $bins) {
+            $path = "target/x86_64-pc-windows-gnu/release/$name"
+            $format = & $objdump -f $path
+            if (($format -join ' ') -notmatch 'pei-x86-64') { throw "Not x64 PE: $name" }
+            $pe = & $objdump -p $path
+            $pe | Set-Content "$stage/evidence/$name-pe.txt"
+            $imports = @($pe | ForEach-Object { if ($_ -match 'DLL Name:\s*(\S+)') { $Matches[1] } })
+            if ($imports.Count -eq 0 -or ($imports -match '^(libgcc|libstdc\+\+|libwinpthread|libssp|libatomic|libgomp)')) { throw "Compiler-runtime import or unreadable imports: $name" }
+            foreach ($dll in $imports) {
+              if ($dll -notmatch '^(api-ms-win-|ext-ms-win-)' -and -not (Test-Path "$env:SystemRoot/System32/$dll" -PathType Leaf)) { throw "Non-system import $dll in $name" }
+            }
+            if (($pe -join "`n") -notmatch '(?im)Entry:\s+ID:\s+0x0*3\b' -or ($pe -join "`n") -notmatch '(?im)Entry:\s+ID:\s+0x0*e\b') { throw "Icon/group icon resource missing: $name" }
+            [ordered]@{name=$name;size=(Get-Item $path).Length;sha256=(Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant();imports=$imports}
+          }
+          if (Test-Path dist) { throw "Unexpected existing dist" }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          foreach ($name in $bins) { Copy-Item "target/x86_64-pc-windows-gnu/release/$name" "dist/$name" }
+          Push-Location installer
+          try {
+            & $env:DTT_MAKENSIS "/DAppVersion=$env:VERSION" "/DOUTFILE_NAME=../dist/DevTextTools-Setup.exe" "DevTextTools.nsi"
+          } finally { Pop-Location }
+          $setup = "$stage/assets/DevTextTools-v0.9.1-x64-Setup.exe"
+          $zip = "$stage/assets/DevTextTools-v0.9.1-x64-Portable.zip"
+          Move-Item "dist/DevTextTools-Setup.exe" $setup
+          New-Item -ItemType Directory -Path "dist/portable" | Out-Null
+          foreach ($name in $bins) { Copy-Item "dist/$name" "dist/portable/" }
+          Copy-Item README.md,LICENSE,installer/PORTABLE.txt "dist/portable/"
+          Compress-Archive -Path "dist/portable/*" -DestinationPath $zip
+          # Inspect without executing the installer. Windows client lifecycle remains unverified.
+          $seven = "C:\Program Files\7-Zip\7z.exe"
+          & $seven x $setup "-o$stage/setup-inspection" -y | Out-Null
+          Expand-Archive -LiteralPath $zip -DestinationPath "$stage/zip-inspection"
+          $expectedNames = @("DevTextTools.exe","devtexttools-cli.exe","README.md","LICENSE","PORTABLE.txt") | Sort-Object
+          $actualNames = @(Get-ChildItem "$stage/zip-inspection" -Force | Select-Object -ExpandProperty Name | Sort-Object)
+          if (Compare-Object $expectedNames $actualNames) { throw "Portable roster mismatch" }
+          foreach ($bin in $binaryRows) {
+            $inside = @(Get-ChildItem "$stage/setup-inspection" -Recurse -File -Filter $bin.name)
+            if ($inside.Count -ne 1 -or (Get-FileHash $inside[0].FullName -Algorithm SHA256).Hash -ne $bin.sha256 -or
+                (Get-FileHash "$stage/zip-inspection/$($bin.name)" -Algorithm SHA256).Hash -ne $bin.sha256) { throw "Embedded executable identity mismatch" }
+          }
+          foreach ($name in @("README.md","LICENSE","PORTABLE.txt")) {
+            if ((Get-FileHash "dist/portable/$name" -Algorithm SHA256).Hash -ne (Get-FileHash "$stage/zip-inspection/$name" -Algorithm SHA256).Hash) { throw "Portable document mismatch: $name" }
+          }
+          $assetRows = foreach ($path in @($setup,$zip)) {
+            [ordered]@{name=(Split-Path $path -Leaf);size=(Get-Item $path).Length;sha256=(Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()}
+          }
+          $assetRows | ForEach-Object { "$($_.sha256)  $($_.name)" } | Set-Content "$stage/assets/SHA256SUMS.txt" -Encoding ascii
+          $sumFile = "$stage/assets/SHA256SUMS.txt"
+          $assetRows += [ordered]@{name="SHA256SUMS.txt";size=(Get-Item $sumFile).Length;sha256=(Get-FileHash $sumFile -Algorithm SHA256).Hash.ToLowerInvariant()}
+          [ordered]@{
+            schema=1;qualification="hosted-stage-only";native_client_qualified=$false
+            source_sha=$env:SOURCE_SHA;source_tree=$env:SOURCE_TREE;workflow_sha=$env:GITHUB_WORKFLOW_SHA
+            run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;runner_os=$env:RUNNER_OS
+            image_os=$env:ImageOS;image_version=$env:ImageVersion;version=$env:VERSION
+            rust_toolchain=$env:RUST_TOOLCHAIN;mingw_archive_sha256=$env:MINGW_SHA256;nsis_archive_sha256=$env:NSIS_SHA256
+            executables=$binaryRows;assets=$assetRows
+          } | ConvertTo-Json -Depth 8 | Set-Content "$stage/evidence/stage-receipt.json"
+          Get-Content "$stage/evidence/stage-receipt.json"
+      - name: Upload the three immutable candidate downloads
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: devtexttools-091-native-candidate
+          path: ${{ env.DTT_STAGE }}/assets/*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - name: Upload source/tool/PE/package receipts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: devtexttools-091-stage-evidence
+          path: ${{ env.DTT_STAGE }}/evidence/*
+          if-no-files-found: error
+          retention-days: 30
