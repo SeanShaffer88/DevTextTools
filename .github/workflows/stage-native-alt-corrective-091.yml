@@ -1,0 +1,217 @@
+name: Stage DevTextTools 0.9.1 native-alt corrective diagnostic (not a release)
+
+# A separately authorized single-purpose stage branch push, never main.
+# Exact reviewed source-only diagnostic; no publication or normal artifact.
+on:
+  push:
+    branches: [stage/devtexttools-091-native-alt-corrective-20261230]
+    paths: ['.github/workflows/stage-native-alt-corrective-091.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devtexttools-091-native-alt-corrective-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.repository == 'SeanShaffer88/DevTextTools' && github.event_name == 'push' && github.ref == 'refs/heads/stage/devtexttools-091-native-alt-corrective-20261230'
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      SOURCE_SHA: 'c2389afdcb3f7b6385c765029e6a60e6fd99b372'
+      SOURCE_TREE: '80671903a74f7bf83f046bcbc5cca77b44567660'
+      BASE_SHA: 'd155029ea41094a89f2c378a10014e3eb2457153'
+      RUST_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+      VERSION: '0.9.1'
+      MINGW_SHA256: 'e74df1e528fe6506646edb1c1b06de3e9a78fbb79b45dad6e284161bba4138fb'
+      GCC_SHA256: 'b7ec2c871c88a7ac6e5b91c2bcc48408d98a6b0befd37f4920a71258e10bd716'
+      WINDRES_SHA256: '6a5c47d72033be986a9bed6e116ba28ed2fe8600099ca7eb55249b793521dad8'
+      OBJDUMP_SHA256: 'c27d8e83f2db3a05178d25e6150d8dea39fb771cf9f3056c550d0254938b4175'
+      AR_SHA256: '3e52422ef3988de689b25072d038697e17c15706e5002a5f9fa5b60e5c41d04f'
+      RUSTC_SHA256: 'ba03e3ba03a73d9fef19ab3659140f94b43615ec1d587fe9befc9aed3bd5aa72'
+      CARGO_SHA256: 'aa5b8980be3681899fde765ba47e2ed361463ae9dd8ee7cd1963c18d23743a0f'
+      LOCK_SHA256: 'aad68ba5d5b2280ea65b0d9a358bdf51268d44c1039bcf077532884e00bd52e0'
+      MANIFEST_SHA256: '5b5b10768bf865193e06a56968cbb6d5b9929f51838fb43eb8f619c801981389'
+      CONFIG_SHA256: '80724c122c083c90312441604992bf265e4ed5abc4c9a76b6fe10bf1fb276189'
+    steps:
+      - name: Require reviewed source identifiers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:SOURCE_TREE -cnotmatch '^[0-9a-f]{40}$' -or $env:SOURCE_SHA -eq $env:BASE_SHA) {
+            throw "Diagnostic source bindings must be reviewed before staging"
+          }
+      - name: Check out exact diagnostic stage tip
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Verify stage-only descendant and exact diagnostic source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA -or (git rev-parse 'HEAD^') -ne $env:SOURCE_SHA -or (git rev-parse 'HEAD^^') -ne $env:BASE_SHA) { throw "Unexpected stage/source history" }
+          $stageFiles = @(git diff --name-only 'HEAD^' HEAD)
+          if ($stageFiles.Count -ne 1 -or $stageFiles[0] -cne '.github/workflows/stage-native-alt-corrective-091.yml') { throw "Stage commit must add only this workflow" }
+          git checkout --detach $env:SOURCE_SHA
+          if ((git rev-parse HEAD) -ne $env:SOURCE_SHA -or (git rev-parse 'HEAD^{tree}') -ne $env:SOURCE_TREE -or (git rev-parse 'HEAD^') -ne $env:BASE_SHA) { throw "Wrong diagnostic source" }
+          if (git status --porcelain) { throw "Source is not clean" }
+          $actual = @(git diff --name-only $env:BASE_SHA $env:SOURCE_SHA | Sort-Object)
+          $expected = @('Cargo.lock','Cargo.toml','src/bin/native-alt/README.md','src/bin/native-alt/contract.rs','src/bin/native-alt/win.rs' | Sort-Object)
+          if (Compare-Object $actual $expected) { throw "Diagnostic source changed unexpected files" }
+          if ((Get-Content .project-tier -Raw).Trim() -ne "t3") { throw "Unexpected project tier" }
+          if ((Get-FileHash Cargo.lock).Hash -ne $env:LOCK_SHA256 -or (Get-FileHash Cargo.toml).Hash -ne $env:MANIFEST_SHA256 -or (Get-FileHash .cargo/config.toml).Hash -ne $env:CONFIG_SHA256) { throw "Locked dependency or static CRT file changed" }
+          if ((Get-Content .cargo/config.toml -Raw) -notmatch 'target-feature=\+crt-static') { throw "Static CRT setting missing" }
+      - name: Provision prior pinned GNU static-CRT toolchain on temporary runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = Join-Path $env:RUNNER_TEMP "devtexttools-091-native-alt-corrective"
+          if (Test-Path $stage) { throw "Diagnostic stage already exists" }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          New-Item -ItemType Directory -Path "$stage/artifact" | Out-Null
+          $seven = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $seven -PathType Leaf)) { throw "Runner 7-Zip missing" }
+          $archive = Join-Path $stage "mingw.7z"
+          curl.exe --fail --location --silent --show-error --proto "=https" --proto-redir "=https" --connect-timeout 15 --max-time 300 --output $archive "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-msvcrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64msvcrt-14.0.0-r3.7z"
+          if ((Get-Item $archive).Length -ne 111781404 -or (Get-FileHash $archive).Hash -ne $env:MINGW_SHA256) { throw "WinLibs identity mismatch" }
+          & $seven x $archive "-o$stage/mingw" -y | Out-Null
+          $gcc = @(Get-ChildItem "$stage/mingw" -Recurse -File -Filter x86_64-w64-mingw32-gcc.exe)
+          if ($gcc.Count -ne 1 -or (Get-FileHash $gcc[0].FullName).Hash -ne $env:GCC_SHA256) { throw "Prefixed GCC identity mismatch" }
+          $bin = $gcc[0].Directory.FullName
+          $pins = @{gcc=$env:GCC_SHA256;windres=$env:WINDRES_SHA256;objdump=$env:OBJDUMP_SHA256;ar=$env:AR_SHA256}
+          foreach ($name in @("gcc","windres","objdump","ar")) {
+            $prefixed = "$bin/x86_64-w64-mingw32-$name.exe"
+            if (-not (Test-Path $prefixed -PathType Leaf)) {
+              $plain = "$bin/$name.exe"
+              if (-not (Test-Path $plain -PathType Leaf)) { throw "Missing MinGW tool: $name" }
+              Copy-Item -LiteralPath $plain -Destination $prefixed
+              if ((Get-FileHash $plain).Hash -ne (Get-FileHash $prefixed).Hash) { throw "MinGW tool copy mismatch: $name" }
+            }
+            if ((Get-FileHash $prefixed).Hash -ne $pins[$name]) { throw "MinGW tool pin mismatch: $name" }
+          }
+          $gccVersion = & $gcc[0].FullName --version
+          if ($gccVersion[0] -notmatch '16\.2\.0') { throw "Wrong GCC version" }
+          $gccVersion | Set-Content "$stage/artifact/gcc-version.txt"
+          $bin >> $env:GITHUB_PATH
+          "DTT_NATIVE_ALT_STAGE=$stage" >> $env:GITHUB_ENV
+          "DTT_MINGW_BIN=$bin" >> $env:GITHUB_ENV
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$($gcc[0].FullName)" >> $env:GITHUB_ENV
+          "CC_x86_64_pc_windows_gnu=$($gcc[0].FullName)" >> $env:GITHUB_ENV
+          "AR_x86_64_pc_windows_gnu=$bin/x86_64-w64-mingw32-ar.exe" >> $env:GITHUB_ENV
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --target x86_64-pc-windows-gnu
+          (& rustup run $env:RUST_TOOLCHAIN rustc -vV) | Set-Content "$stage/artifact/rust-version.txt"
+          (& rustup run $env:RUST_TOOLCHAIN cargo -V) | Set-Content "$stage/artifact/cargo-version.txt"
+          if ((Get-Content "$stage/artifact/rust-version.txt" -Raw) -notmatch 'commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67') { throw "Rust compiler identity mismatch" }
+          $rustc = (& rustup which --toolchain $env:RUST_TOOLCHAIN rustc).Trim()
+          $cargo = (& rustup which --toolchain $env:RUST_TOOLCHAIN cargo).Trim()
+          if ((Get-FileHash $rustc).Hash -ne $env:RUSTC_SHA256 -or (Get-FileHash $cargo).Hash -ne $env:CARGO_SHA256) { throw "Rust tool binary identity mismatch" }
+          $tools = @("$bin/x86_64-w64-mingw32-gcc.exe","$bin/x86_64-w64-mingw32-windres.exe","$bin/x86_64-w64-mingw32-objdump.exe","$bin/x86_64-w64-mingw32-ar.exe",$seven,$rustc,$cargo)
+          @(Get-FileHash -LiteralPath $tools | Select-Object @{n="name";e={Split-Path $_.Path -Leaf}},@{n="sha256";e={$_.Hash.ToLowerInvariant()}}) | ConvertTo-Json | Set-Content "$stage/artifact/tool-hashes.json"
+      - name: Verify exact opt-in dependency and normal feature-off compile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $meta = rustup run $env:RUST_TOOLCHAIN cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $pkg = @($meta.packages | Where-Object { $_.name -eq 'devtexttools' })
+          if ($pkg.Count -ne 1 -or $pkg[0].version -ne $env:VERSION) { throw "Unexpected package" }
+          $features = @($pkg[0].features.PSObject.Properties.Name)
+          if ($features.Count -ne 1 -or $features[0] -cne 'native-alt-diagnostic' -or (Compare-Object @($pkg[0].features.'native-alt-diagnostic' | Sort-Object) @('dep:clipboard-win','dep:windows-sys'))) { throw "Diagnostic must be explicitly opt-in" }
+          $bins = @($pkg[0].targets | Where-Object { $_.kind -contains 'bin' })
+          if (Compare-Object @($bins.name | Sort-Object) @('DevTextTools','DevTextTools-NativeAlt-Diagnostic','devtexttools-cli' | Sort-Object)) { throw "Unexpected binary target set" }
+          $diag = @($bins | Where-Object { $_.name -ceq 'DevTextTools-NativeAlt-Diagnostic' })
+          if ($diag.Count -ne 1 -or @($diag[0].'required-features').Count -ne 1 -or $diag[0].'required-features'[0] -cne 'native-alt-diagnostic') { throw "Diagnostic bin not feature-gated" }
+          foreach ($normal in @($bins | Where-Object { $_.name -cne 'DevTextTools-NativeAlt-Diagnostic' })) {
+            if ($normal.'required-features') { throw "Normal binary gained a feature gate" }
+          }
+          $dep = @($pkg[0].dependencies | Where-Object { $_.name -ceq 'windows-sys' })
+          if ($dep.Count -ne 1 -or $dep[0].req -cne '=0.61.2' -or $dep[0].optional -ne $true -or $dep[0].target -cne 'cfg(windows)') { throw "Unexpected diagnostic direct dependency" }
+          $expectedFeatures = @('Win32_Foundation','Win32_Graphics_Gdi','Win32_System_LibraryLoader','Win32_System_DataExchange','Win32_UI_Accessibility','Win32_UI_Controls','Win32_UI_HiDpi','Win32_UI_Input_KeyboardAndMouse','Win32_UI_Input_Ime','Win32_UI_WindowsAndMessaging' | Sort-Object)
+          if (Compare-Object @($dep[0].features | Sort-Object) $expectedFeatures) { throw "Unexpected Windows API features" }
+          $clip = @($pkg[0].dependencies | Where-Object { $_.name -ceq 'clipboard-win' })
+          if ($clip.Count -ne 1 -or $clip[0].req -cne '=5.4.3' -or $clip[0].optional -ne $true -or $clip[0].target -cne 'cfg(windows)' -or @($clip[0].features).Count -ne 0) { throw "Unexpected diagnostic clipboard direct dependency" }
+          # Actual default normal feature selection; required-features excludes diagnostic.
+          rustup run $env:RUST_TOOLCHAIN cargo check --release --locked --target x86_64-pc-windows-gnu --bin DevTextTools --bin devtexttools-cli
+      - name: Run exactly seven pure diagnostic contract tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:CARGO_TERM_COLOR = "never"
+          # Test harness runs only pure contract tests; no launch of the native window.
+          rustup run $env:RUST_TOOLCHAIN cargo test --release --locked --target x86_64-pc-windows-gnu --bin DevTextTools-NativeAlt-Diagnostic --no-default-features --features native-alt-diagnostic -- --test-threads=1 --color never 2>&1 | Tee-Object -Variable testLog
+          if ($LASTEXITCODE -ne 0) { throw "Targeted diagnostic contract tests failed" }
+          $lines = @($testLog | ForEach-Object { "$_" })
+          $passed = @($lines | ForEach-Object { if ($_ -cmatch '^test (contract::tests::[a-z_]+) \.\.\. ok\s*$') { $Matches[1] } })
+          $expectedTests = @('contract::tests::valid_unicode_and_canonical_lf_round_trip','contract::tests::refuses_unsupported_inputs_instead_of_truncation','contract::tests::large_synthetic_text_not_capped_at_legacy_edit_limit','contract::tests::real_operation_editable_output_copy_clear_and_undo','contract::tests::invalid_json_retains_previous_editable_output','contract::tests::shortcut_routes_exact_chords_and_consumes_repeats','contract::tests::explicit_copy_model_retains_exact_lf_unicode_and_refuses_invalid' | Sort-Object)
+          if ($passed.Count -ne 7 -or (Compare-Object @($passed | Sort-Object) $expectedTests)) { throw "Targeted test roster mismatch" }
+          $summary = @($lines | Where-Object { $_ -match '^test result: ok\. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' })
+          if ($summary.Count -ne 1) { throw "Targeted test result not exactly seven passing" }
+          @($passed | ForEach-Object { "PASS $_" }) + @($summary) | Set-Content "$env:DTT_NATIVE_ALT_STAGE/artifact/native-alt-contract-tests.txt"
+      - name: Build exact diagnostic GUI and verify static PE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = $env:DTT_NATIVE_ALT_STAGE
+          # No installer, production package, release build or runtime invocation.
+          rustup run $env:RUST_TOOLCHAIN cargo build --release --locked --target x86_64-pc-windows-gnu --bin DevTextTools-NativeAlt-Diagnostic --no-default-features --features native-alt-diagnostic
+          git diff --exit-code
+          git diff --cached --exit-code
+          if (git status --porcelain -uno) { throw "Tracked source changed during compile" }
+          if ((Get-FileHash Cargo.lock).Hash -ne $env:LOCK_SHA256 -or (Get-FileHash Cargo.toml).Hash -ne $env:MANIFEST_SHA256 -or (Get-FileHash .cargo/config.toml).Hash -ne $env:CONFIG_SHA256) { throw "Build changed lock/manifest/config" }
+          $bin = "target/x86_64-pc-windows-gnu/release/DevTextTools-NativeAlt-Diagnostic.exe"
+          $objdump = "$env:DTT_MINGW_BIN/x86_64-w64-mingw32-objdump.exe"
+          if (((& $objdump -f $bin) -join ' ') -notmatch 'pei-x86-64') { throw "Not x64 PE" }
+          $pe = & $objdump -p $bin
+          $pe | Set-Content "$stage/artifact/native-alt-pe.txt"
+          $imports = @($pe | ForEach-Object { if ($_ -match 'DLL Name:\s*(\S+)') { $Matches[1] } })
+          if ($imports.Count -eq 0 -or ($imports -match '^(libgcc|libstdc\+\+|libwinpthread|libssp|libatomic|libgomp|vcruntime|msvcp)')) { throw "Compiler redistributable import or unreadable imports" }
+          if ($imports -match '^(opengl32|d3d[0-9]+|d3dcompiler_[0-9]+|dxgi|vulkan(-[0-9]+)?|libegl|libglesv[0-9]|webview2loader|libcef)\.dll$') { throw "Unexpected graphics/web renderer static import" }
+          foreach ($required in @('user32.dll','gdi32.dll','imm32.dll','kernel32.dll')) {
+            if ($imports -notcontains $required) { throw "Expected native API import missing: $required" }
+          }
+          foreach ($dll in $imports) {
+            if ($dll -notmatch '^(api-ms-win-|ext-ms-win-)' -and -not (Test-Path "$env:SystemRoot/System32/$dll" -PathType Leaf)) { throw "Non-system import $dll" }
+          }
+          $peText = $pe -join "`n"
+          if ($peText -notmatch '(?im)^Subsystem\s+0*2\s+\(Windows GUI\)' -or $peText -notmatch '(?im)Entry:\s+ID:\s+0x0*3\b' -or $peText -notmatch '(?im)Entry:\s+ID:\s+0x0*e\b' -or $peText -notmatch '(?im)Entry:\s+ID:\s+0x0*18\b') { throw "GUI subsystem, icon or manifest resource missing" }
+          $name = "DevTextTools-0.9.1-x64-NATIVE-ALT-CORRECTIVE-DIAGNOSTIC-NOT-RELEASE.exe"
+          $artifact = "$stage/artifact/$name"
+          Copy-Item -LiteralPath $bin -Destination $artifact
+          $hash = (Get-FileHash -LiteralPath $artifact).Hash.ToLowerInvariant()
+          if ($hash -ne (Get-FileHash -LiteralPath $bin).Hash) { throw "Artifact copy mismatch" }
+          "$hash  $name" | Set-Content "$stage/artifact/NATIVE-ALT-SHA256.txt" -Encoding ascii
+          $testProof = "$stage/artifact/native-alt-contract-tests.txt"
+          if (-not (Test-Path $testProof -PathType Leaf)) { throw "Contract test receipt unavailable" }
+          [ordered]@{
+            schema=1;qualification="hosted-native-alt-corrective-diagnostic-gui-only";native_client_qualified=$false;release_eligible=$false;native_memory_qualified=$false
+            source_sha=$env:SOURCE_SHA;source_tree=$env:SOURCE_TREE;base_sha=$env:BASE_SHA;workflow_sha=$env:GITHUB_WORKFLOW_SHA
+            run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;runner_os=$env:RUNNER_OS;image_os=$env:ImageOS;image_version=$env:ImageVersion
+            version=$env:VERSION;rust_toolchain=$env:RUST_TOOLCHAIN;mingw_archive_sha256=$env:MINGW_SHA256;target="x86_64-pc-windows-gnu";static_crt=$true
+            feature="native-alt-diagnostic";feature_off_default_compile_checked=$true;normal_bins_checked=@("DevTextTools","devtexttools-cli");all_features_used=$false
+            targeted_pure_tests=7;test_proof_sha256=(Get-FileHash $testProof).Hash.ToLowerInvariant();native_gui_executed=$false
+            windows_sys_direct_version="0.61.2";clipboard_win_direct_version="5.4.3";cargo_lock_sha256=(Get-FileHash Cargo.lock).Hash.ToLowerInvariant();cargo_manifest_sha256=(Get-FileHash Cargo.toml).Hash.ToLowerInvariant();cargo_config_sha256=(Get-FileHash .cargo/config.toml).Hash.ToLowerInvariant()
+            static_import_renderer_absent=$true;runtime_loaded_modules_verified=$false;native_rich_edit_runtime_verified=$false;manifest_resource_present=$true;native_dpi_client_verified=$false
+            executable=[ordered]@{name=$name;size=(Get-Item $artifact).Length;sha256=$hash;imports=$imports}
+            gates_remaining=@("actual matched native blank memory diagnostic","actual loaded native module and UI verification","actual title and Alt+I/O/Alt+Tab/Ctrl+Enter once-only qualification","exact 233-byte LF copied output, no normalization","Unicode/newline/IME/accessibility/native DPI qualification","absolute idle memory requirement","normal final release qualification")
+          } | ConvertTo-Json -Depth 8 | Set-Content "$stage/artifact/native-alt-receipt.json"
+
+          $expectedEntries = @('DevTextTools-0.9.1-x64-NATIVE-ALT-CORRECTIVE-DIAGNOSTIC-NOT-RELEASE.exe','NATIVE-ALT-SHA256.txt','cargo-version.txt','gcc-version.txt','rust-version.txt','tool-hashes.json','native-alt-contract-tests.txt','native-alt-pe.txt','native-alt-receipt.json' | Sort-Object)
+          $entries = @(Get-ChildItem -LiteralPath "$stage/artifact" -Force)
+          if ($entries.Count -ne 9 -or (Compare-Object @($entries.Name | Sort-Object) $expectedEntries) -or @($entries | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Length -le 0 }).Count -ne 0) { throw "Unexpected diagnostic artifact roster" }
+          $entries | Get-FileHash | Select-Object @{n="name";e={Split-Path $_.Path -Leaf}},Hash
+      - name: Upload distinct diagnostic GUI and receipts only
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: devtexttools-091-native-alt-corrective-diagnostic-not-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.DTT_NATIVE_ALT_STAGE }}/artifact/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
