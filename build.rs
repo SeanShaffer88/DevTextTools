@@ -15,6 +15,9 @@ fn main() {
     } else {
         "windres"
     };
+    // RC string literals interpret backslash escapes (for example, \a).
+    // Use forward slashes when embedding the Windows project path.
+    let manifest = manifest.replace('\\', "/");
     let rc = format!("{out}/icon.rc");
     if std::fs::write(&rc, format!("1 ICON \"{manifest}/assets/icon.ico\"\n")).is_err() {
         return;
