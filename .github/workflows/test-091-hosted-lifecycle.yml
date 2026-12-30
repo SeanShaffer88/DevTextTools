@@ -1,0 +1,209 @@
+name: DevTextTools 0.9.1 exact hosted package lifecycle (no publication)
+
+# Test only the existing immutable stage artifacts. No source build, release,
+# or claim of Windows 11 client GUI/Settings/hardware qualification.
+on:
+  push:
+    branches: [test/devtexttools-091-hosted-lifecycle-20261230]
+    paths: ['.github/workflows/test-091-hosted-lifecycle.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  lifecycle:
+    if: github.repository == 'SeanShaffer88/DevTextTools' && github.ref == 'refs/heads/test/devtexttools-091-hosted-lifecycle-20261230'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Download the exact previously staged candidate (no rebuild)
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: '18219019487'
+          run-id: '52701199260'
+          repository: SeanShaffer88/DevTextTools
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/dtt-091-lifecycle-52701199260/candidate
+          digest-mismatch: error
+      - name: Download exact stage evidence
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: '18219832481'
+          run-id: '52701199260'
+          repository: SeanShaffer88/DevTextTools
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/dtt-091-lifecycle-52701199260/stage-evidence
+          digest-mismatch: error
+      - name: Isolated synthetic installed and portable package checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          @'
+          import ctypes, hashlib, json, os, pathlib, shutil, subprocess, time, urllib.request, winreg, zipfile
+          
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"dtt-091-lifecycle-52701199260"
+          candidate=root/"candidate"
+          evidence=root/"stage-evidence"
+          out=root/"lifecycle-evidence"
+          out.mkdir(exist_ok=False)
+          expected={
+              "DevTextTools-v0.9.1-x64-Setup.exe": (3023016,"876668f89030798e685b11307eb95cdba40c088fb12dab25bde7834fa07163ee"),
+              "DevTextTools-v0.9.1-x64-Portable.zip": (5424737,"f5f7ac10b5b517ba7a63c546a3e5f725095de1822a509d0aa57a5ca7e6d1b147"),
+              "SHA256SUMS.txt": (205,"97ffb9ff9e479628270f7982f44bf1a6e60258bafddf5733416ac8876f408516")
+          }
+          bins={
+              "DevTextTools.exe": (6989824,"a89a4013c3f5ff58209b61031430b89cb583e3fb86d400b7d6b49c87a92470f0"),
+              "devtexttools-cli.exe": (3667968,"09189a3dc9188253d86858d89dd031faa8fd4787884513d6401671316c802c46")
+          }
+          record={"qualification":"hosted-Windows-Server-noninteractive-only","native_client_qualified":False,
+                  "source_sha":"e47ff8cef0a4dd129e4bb94168ecd35b55b0a0e1","build_run":"52701199260",
+                  "candidate_artifact":18219019487,"evidence_artifact":18219832481,
+                  "test_run":os.environ["GITHUB_RUN_ID"],"test_workflow_sha":os.environ["GITHUB_WORKFLOW_SHA"],
+                  "runner_admin_member":bool(ctypes.windll.shell32.IsUserAnAdmin()),"checks":[]}
+          def save():
+              (out/"lifecycle-receipt.json").write_text(json.dumps(record,indent=2)+"\n",encoding="utf-8")
+          def check(name, ok, detail=None):
+              record["checks"].append({"check":name,"passed":bool(ok),"detail":detail})
+              save()
+              if not ok: raise RuntimeError(name)
+          def identity(p):
+              with p.open("rb") as f:
+                  return (p.stat().st_size,hashlib.file_digest(f,"sha256").hexdigest())
+          def filecheck(p, ident, label):
+              check(label,p.is_file() and identity(p)==ident,{"name":p.name,"expected_size":ident[0],"expected_sha256":ident[1]})
+          def run(path,args=(),data=b"",timeout=25):
+              # Only exact candidate/verified predecessor program files, never the host.
+              p=subprocess.run([str(path),*args],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                  timeout=timeout,check=False,cwd=str(root),creationflags=subprocess.CREATE_NO_WINDOW)
+              return p
+          def cli_json(exe,args,data=None,code=0):
+              p=run(exe,args, b"" if data is None else json.dumps(data,ensure_ascii=False).encode("utf-8"))
+              if p.returncode!=code: raise RuntimeError(f"CLI exit {p.returncode}, expected {code}")
+              return json.loads(p.stdout)
+          def shell_folder(csidl):
+              buffer=ctypes.create_unicode_buffer(32768)
+              if ctypes.windll.shell32.SHGetFolderPathW(None,csidl,None,0,buffer)!=0: raise RuntimeError("known folder unavailable")
+              return pathlib.Path(buffer.value)
+          install=pathlib.Path(os.environ["LOCALAPPDATA"])/"Programs"/"DevTextTools"
+          legacy=pathlib.Path(os.environ["LOCALAPPDATA"])/"DevTextTools"
+          key=r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DevTextTools"
+          desktop=shell_folder(0x10)/"DevTextTools.lnk"
+          menu=shell_folder(0x02)/"DevTextTools"/"DevTextTools.lnk"
+          def arp():
+              try:
+                  with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key) as h:
+                      return {name:winreg.QueryValueEx(h,name)[0] for name in ("DisplayName","DisplayVersion","UninstallString")}
+              except FileNotFoundError:
+                  return None
+          def clean_state():
+              return not install.exists() and not desktop.exists() and not menu.exists() and arp() is None
+          def successful_install(setup, ver, label, exact_candidate):
+              p=run(setup,("/S",),timeout=80)
+              check(label+" installer exit",p.returncode==0,p.returncode)
+              reg=arp()
+              check(label+" per-user registration and exact version",reg is not None and reg["DisplayName"]=="DevTextTools" and reg["DisplayVersion"]==ver and pathlib.Path(reg["UninstallString"].strip('"'))==install/"Uninstall.exe")
+              check(label+" installed shortcuts and uninstaller",desktop.is_file() and menu.is_file() and (install/"Uninstall.exe").is_file())
+              if exact_candidate:
+                  for name,ident in bins.items(): filecheck(install/name,ident,label+" exact installed "+name)
+              version=cli_json(install/"devtexttools-cli.exe",("--version","--json"))
+              check(label+" installed CLI exact version",version["version"]==ver,version["version"])
+          def make_data(folder):
+              data=folder/"data";data.mkdir(exist_ok=True)
+              (data/"settings.txt").write_bytes(b"schema_version\t1\nfav\tcase-upper\n")
+              (data/"session.txt").write_bytes(b"schema_version\t1\ntab\tcase-upper\tsynthetic\t\tSYNTHETIC\n")
+              return {name:identity(data/name) for name in ("settings.txt","session.txt")}
+          def uninstall(label):
+              check(label+" exact owned uninstall target",(install/"Uninstall.exe").is_file() and arp() is not None and pathlib.Path(arp()["UninstallString"].strip('"'))==install/"Uninstall.exe")
+              p=run(install/"Uninstall.exe",("/S",),timeout=80)
+              check(label+" uninstaller exit",p.returncode==0,p.returncode)
+              deadline=time.monotonic()+45
+              while not clean_state() and time.monotonic()<deadline: time.sleep(.5)
+              check(label+" files data registration and shortcuts removed",clean_state())
+          def verify_settings(folder, identities):
+              return all((folder/"data"/name).is_file() and identity(folder/"data"/name)==value for name,value in identities.items())
+          
+          save()
+          check("candidate roster exact",set(p.name for p in candidate.iterdir())==set(expected))
+          for name,ident in expected.items(): filecheck(candidate/name,ident,"candidate "+name)
+          receipt=json.loads((evidence/"stage-receipt.json").read_text(encoding="utf-8-sig"))
+          check("exact stage receipt",identity(evidence/"stage-receipt.json")== (2430,"507eaf9b3d7847d540a78187f05fccb6b06f23774bd8beea0a45b7d6913e30c8") and
+                receipt["source_sha"]==record["source_sha"] and receipt["run_id"]==record["build_run"] and receipt["native_client_qualified"] is False)
+          check("fresh disposable runner no existing app/legacy data",clean_state() and not legacy.exists() and not os.environ.get("DEVTEXTTOOLS_DATA_DIR"))
+          external=root/"unrelated-sentinel.txt";external.write_bytes(b"synthetic external sentinel")
+          external_identity=identity(external)
+          setup=candidate/"DevTextTools-v0.9.1-x64-Setup.exe"
+          successful_install(setup,"0.9.1","clean candidate",True)
+          make_data(install)
+          uninstall("clean candidate")
+          check("clean uninstall leaves external sentinel",identity(external)==external_identity)
+          
+          # Official predecessor package, checked before executing.
+          previous=root/"DevTextTools-v0.9.0-x64-Setup.exe"
+          with urllib.request.urlopen("https://github.com/SeanShaffer88/DevTextTools/releases/download/v0.9.0/DevTextTools-v0.9.0-x64-Setup.exe",timeout=45) as source,previous.open("xb") as dst:
+              remaining=3010000
+              while True:
+                  data=source.read(min(65536,remaining+1))
+                  if not data:break
+                  remaining-=len(data)
+                  if remaining<0:raise RuntimeError("predecessor download exceeded bound")
+                  dst.write(data)
+          filecheck(previous,(3009155,"953c00d3f8ee6b17bfb6efbbc74266f3e7db216a83a3163035ae85b03ef872f4"),"official predecessor setup")
+          successful_install(previous,"0.9.0","predecessor",False)
+          before=make_data(install)
+          successful_install(setup,"0.9.1","upgrade",True)
+          check("upgrade preserves both actual-format synthetic data files",verify_settings(install,before))
+          exe=install/"devtexttools-cli.exe"
+          catalog=cli_json(exe,("--list","--json"))
+          check("installed CLI catalog count and known entry",catalog["count"]==len(catalog["tools"]) and any(t["id"]=="case-upper" for t in catalog["tools"]),catalog["count"])
+          request=cli_json(exe,("--request-json",),{"tool":"case-upper","input":"naïve"})
+          check("installed CLI real UTF-8 request",request["ok"] is True and request["output"]=="NAÏVE")
+          messages=[
+              {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"synthetic-hosted-check","version":"1"}}},
+              {"jsonrpc":"2.0","method":"notifications/initialized"},
+              {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_tool","arguments":{"tool":"case-upper","input":"hello"}}},
+          ]
+          payload=b"\n".join(json.dumps(x).encode() for x in messages)+b"\n"+b"["*140+b"0"+b"]"*140+b"\n"+b'{"jsonrpc":"2.0","id":3,"method":"ping"}\n'
+          p=run(exe,("--mcp",),payload)
+          lines=[json.loads(line) for line in p.stdout.splitlines()]
+          check("installed MCP initialize, actual tool, bounded parser refusal, next ping",p.returncode==0 and not p.stderr and len(lines)==4 and
+                lines[0]["result"]["protocolVersion"]=="2025-06-18" and lines[0]["result"]["serverInfo"]["version"]=="0.9.1" and
+                lines[1]["result"]["content"][0]["text"]=="HELLO" and lines[2]["error"]["code"]==-32700 and lines[3]["result"]=={})
+          check("installed CLI/MCP retained existing data bytes",verify_settings(install,before))
+          uninstall("upgraded candidate")
+          check("upgrade uninstall leaves external sentinel",identity(external)==external_identity)
+          
+          # Portable program and CLI data-path semantics; not GUI session restoration.
+          portable=root/"portable-before"
+          with zipfile.ZipFile(candidate/"DevTextTools-v0.9.1-x64-Portable.zip") as z:
+              names=z.namelist(); allowed=set(bins)|{"README.md","LICENSE","PORTABLE.txt"}
+              check("portable exact flat roster",set(names)==allowed and len(names)==len(allowed))
+              portable.mkdir(exist_ok=False)
+              for name in names:
+                  with z.open(name) as src,(portable/name).open("xb") as dst: shutil.copyfileobj(src,dst,65536)
+          for name,ident in bins.items():filecheck(portable/name,ident,"portable extracted "+name)
+          before=make_data(portable)
+          unknown=portable/"data"/"unrelated.txt";unknown.write_bytes(b"unknown synthetic data")
+          unknown_identity=identity(unknown)
+          r=cli_json(portable/"devtexttools-cli.exe",("--clean","--dry-run","--json"))
+          check("portable dry-run selects only own files and no mutation",r["ok"] and r["dry_run"] and set(r["would_remove"])==set(before) and pathlib.Path(r["data_dir"])==portable/"data" and verify_settings(portable,before) and identity(unknown)==unknown_identity)
+          relocated=root/"portable after relocation"
+          portable.rename(relocated)
+          r=cli_json(relocated/"devtexttools-cli.exe",("--clean","--dry-run","--json"))
+          check("real portable relocation reads new data path",r["ok"] and set(r["would_remove"])==set(before) and pathlib.Path(r["data_dir"])==relocated/"data" and verify_settings(relocated,before))
+          r=cli_json(relocated/"devtexttools-cli.exe",("--clean","--silent","--json"))
+          check("portable clean removes only known data and keeps unknown/external sentinel",r["ok"] and set(r["removed"])==set(before) and all(not (relocated/"data"/name).exists() for name in before) and identity(relocated/"data"/"unrelated.txt")==unknown_identity and identity(external)==external_identity)
+          check("no installed app state or legacy path after portable use",clean_state() and not legacy.exists())
+          record["complete"]=True
+          save()
+          print(json.dumps(record,indent=2))
+          '@ | python -I -S -B -
+      - name: Preserve the lifecycle receipt (including a failed check)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: devtexttools-091-hosted-lifecycle-evidence
+          path: ${{ runner.temp }}/dtt-091-lifecycle-52701199260/lifecycle-evidence/*
+          if-no-files-found: error
+          retention-days: 30
