@@ -27,7 +27,7 @@ path = "src/bin/native-alt/main.rs"
 required-features = ["native-alt-diagnostic"]
 
 [features]
-native-alt-diagnostic = ["dep:windows-sys"]
+native-alt-diagnostic = ["dep:windows-sys", "dep:clipboard-win"]
 
 [dependencies]
 lopdf = "0.46"
@@ -54,6 +54,7 @@ panic = "abort"
 
 [target.'cfg(windows)'.dependencies]
 rfd = "0.15"
+clipboard-win = { version = "=5.4.3", optional = true }
 windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_UI_Accessibility", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]

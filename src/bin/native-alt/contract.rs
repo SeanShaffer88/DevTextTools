@@ -28,7 +28,7 @@ pub fn decode_native(units: &[u16]) -> Result<String, &'static str> {
 
 // Only canonical LF text may cross back into the native control. Reject
 // unsupported input rather than silently truncate, replace or normalize it.
-fn validate_model(text: &str) -> Result<(), &'static str> {
+pub fn validate_model(text: &str) -> Result<(), &'static str> {
     if text.contains('\0') {
         return Err("NUL is not supported by this diagnostic.");
     }
@@ -50,6 +50,35 @@ pub fn encode_native(text: &str) -> Result<Vec<u16>, &'static str> {
     out.extend(text.encode_utf16());
     out.push(0);
     Ok(out)
+}
+
+/// Classify only the diagnostic's exact ordinary key chords.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Input,
+    Output,
+    Run,
+    ConsumeRepeat,
+}
+
+pub fn shortcut(
+    key: u32,
+    system: bool,
+    alt_context: bool,
+    ctrl: bool,
+    shift: bool,
+    repeated: bool,
+) -> Option<Shortcut> {
+    if shift {
+        return None;
+    }
+    let action = match (key, system, alt_context, ctrl) {
+        (0x49, true, true, false) => Shortcut::Input,
+        (0x4f, true, true, false) => Shortcut::Output,
+        (0x0d, false, false, true) => Shortcut::Run,
+        _ => return None,
+    };
+    Some(if repeated { Shortcut::ConsumeRepeat } else { action })
 }
 
 #[derive(Debug, Default)]
@@ -137,6 +166,33 @@ impl Operations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_routes_exact_chords_and_consumes_repeats() {
+        use Shortcut::*;
+        assert_eq!(shortcut(0x49, true, true, false, false, false), Some(Input));
+        assert_eq!(shortcut(0x4f, true, true, false, false, false), Some(Output));
+        assert_eq!(shortcut(0x0d, false, false, true, false, false), Some(Run));
+        assert_eq!(shortcut(0x0d, false, false, true, false, true), Some(ConsumeRepeat));
+        assert_eq!(shortcut(0x49, true, true, false, false, true), Some(ConsumeRepeat));
+        assert_eq!(shortcut(0x49, true, true, true, false, false), None);
+        assert_eq!(shortcut(0x49, true, true, false, true, false), None);
+        assert_eq!(shortcut(0x09, true, true, false, false, false), None);
+        assert_eq!(shortcut(0x73, true, true, false, false, false), None);
+        assert_eq!(shortcut(0x0d, false, false, false, false, false), None);
+        assert_eq!(shortcut(0x0d, true, true, true, false, false), None);
+    }
+
+    #[test]
+    fn explicit_copy_model_retains_exact_lf_unicode_and_refuses_invalid() {
+        let model = "a\n\u{1f680}e\u{301}\n\n";
+        assert_eq!(validate_model(model), Ok(()));
+        let units = encode_native(model).unwrap();
+        assert_eq!(String::from_utf16(&units[..units.len()-1]).unwrap(), model);
+        assert!(validate_model("a\0b").is_err());
+        assert!(validate_model("a\r\nb").is_err());
+        assert!(validate_model("\u{fffc}").is_err());
+    }
 
     #[test]
     fn valid_unicode_and_canonical_lf_round_trip() {

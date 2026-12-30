@@ -4,7 +4,7 @@
 //! non-owning pointer to a Box<State> whose owner lives until after DestroyWindow.
 //! Callbacks use shared State + Cell/RefCell (no exclusive Rust reference held
 //! across synchronous Win32 messages). No data files or networking are used.
-use super::contract::{self, Action, Editors, Operations};
+use super::contract::{self, Action, Editors, Operations, Shortcut};
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_void, OsStr};
 use std::mem::{size_of, zeroed};
@@ -13,17 +13,18 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{FreeLibrary, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Controls::{
-    DRAWITEMSTRUCT, EM_GETSEL, EM_SETSEL, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ODT_BUTTON,
+    DRAWITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ODT_BUTTON,
 };
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::Ime::{ImmGetContext, ImmGetOpenStatus, ImmReleaseContext};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_RETURN};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetActiveWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 // windows-sys 0.61.2 does not expose these Rich Edit messages/structs.
@@ -380,6 +381,7 @@ unsafe fn put_text(hwnd: HWND, value: &str) -> Result<(), &'static str> {
 
 struct State {
     hwnd: Cell<HWND>,
+    last_focus: Cell<HWND>,
     children: RefCell<Vec<(i32, HWND)>>,
     palette: Cell<Palette>,
     background: Cell<HBRUSH>,
@@ -393,6 +395,7 @@ impl State {
     fn new(palette: Palette, background: HBRUSH) -> Self {
         Self {
             hwnd: Cell::new(null_mut()),
+            last_focus: Cell::new(null_mut()),
             children: RefCell::new(Vec::new()),
             palette: Cell::new(palette),
             background: Cell::new(background),
@@ -409,6 +412,48 @@ impl State {
             .ok()
             .and_then(|c| c.iter().find(|(n, _)| *n == id).map(|(_, h)| *h))
             .unwrap_or(null_mut())
+    }
+    unsafe fn owned_focus(&self, child: HWND) -> bool {
+        !child.is_null()
+            && IsChild(self.hwnd.get(), child) != 0
+            && self.children.try_borrow().ok().is_some_and(|children| {
+                children.iter().any(|(_, h)| *h == child)
+            })
+            && IsWindowVisible(child) != 0
+            && IsWindowEnabled(child) != 0
+    }
+    unsafe fn active(&self) -> bool {
+        !self.hwnd.get().is_null()
+            && GetActiveWindow() == self.hwnd.get()
+            && GetForegroundWindow() == self.hwnd.get()
+    }
+    unsafe fn restore_focus(&self) {
+        if !self.active() || GetFocus() != self.hwnd.get() {
+            return;
+        }
+        let previous = self.last_focus.get();
+        let target = if self.owned_focus(previous) {
+            previous
+        } else {
+            self.child(INPUT)
+        };
+        if self.owned_focus(target) {
+            SetFocus(target);
+        }
+    }
+    // Conservatively leave editor shortcuts to the IME whenever it is open.
+    // No claim of composition-state detection or IME qualification yet.
+    unsafe fn ime_open(&self, focused: HWND) -> bool {
+        if focused != self.child(INPUT) && focused != self.child(OUTPUT) {
+            return false;
+        }
+        let ime = ImmGetContext(focused);
+        if ime.is_null() {
+            return false;
+        }
+        let open = ImmGetOpenStatus(ime) != 0;
+        ImmReleaseContext(focused, ime);
+        open
     }
     fn status(&self, message: &str) {
         let hwnd = self.child(STATUS);
@@ -677,23 +722,22 @@ impl State {
                 self.status("No output to copy.");
                 return;
             }
-            let mut start = 0u32;
-            let mut end = 0u32;
-            SendMessageW(
-                output,
-                EM_GETSEL,
-                (&mut start as *mut u32) as usize,
-                (&mut end as *mut u32) as isize,
-            );
-            let before = GetClipboardSequenceNumber();
-            SendMessageW(output, EM_SETSEL, 0, -1);
-            SendMessageW(output, WM_COPY, 0, 0);
-            SendMessageW(output, EM_SETSEL, start as usize, end as isize);
-            let after = GetClipboardSequenceNumber();
-            self.status(if after != before {
-                "Copied output; native clipboard parity unverified."
-            } else {
-                "Could not confirm clipboard change."
+            if contract::validate_model(&text).is_err() {
+                self.status("Unsupported output; not copied.");
+                return;
+            }
+            // Use the same locked Unicode clipboard writer as the ordinary GUI,
+            // rather than Rich Edit WM_COPY (which repacks LF as CRLF).
+            // No selection mutation or native typing undo change.
+            if clipboard_win::set_clipboard(clipboard_win::formats::Unicode, text.as_str()).is_err() {
+                self.status("Could not write clipboard.");
+                return;
+            }
+            let copied: Result<String, _> =
+                clipboard_win::get_clipboard(clipboard_win::formats::Unicode);
+            self.status(match copied {
+                Ok(value) if value.as_bytes() == text.as_bytes() => "Copied exact LF output.",
+                _ => "Clipboard exact text not confirmed.",
             });
             return;
         }
@@ -843,11 +887,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         (*ptr).hwnd.set(hwnd);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
-        return if GetWindowLongPtrW(hwnd, GWLP_USERDATA) == ptr as isize {
-            1
-        } else {
-            0
-        };
+        if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+            (*ptr).hwnd.set(null_mut());
+            return 0;
+        }
+        let result = DefWindowProcW(hwnd, msg, w, l);
+        if result == 0 {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            (*ptr).hwnd.set(null_mut());
+        }
+        return result;
     }
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
     if ptr.is_null() {
@@ -855,6 +904,24 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     }
     let state = &*ptr;
     match msg {
+        WM_ACTIVATE => {
+            if (w & 0xffff) == WA_INACTIVE as usize {
+                let focus = GetFocus();
+                if state.owned_focus(focus) {
+                    state.last_focus.set(focus);
+                }
+            }
+            let result = DefWindowProcW(hwnd, msg, w, l);
+            if (w & 0xffff) != WA_INACTIVE as usize {
+                state.restore_focus();
+            }
+            result
+        }
+        WM_SETFOCUS => {
+            let result = DefWindowProcW(hwnd, msg, w, l);
+            state.restore_focus();
+            result
+        }
         WM_SIZE => {
             state.layout();
             0
@@ -1089,6 +1156,15 @@ unsafe fn window_loop(state: &State) -> Result<(), &'static str> {
     {
         return Err("Native window DPI mode mismatch.");
     }
+    let title = wide(TITLE);
+    let mut observed = vec![0u16; title.len()];
+    if SetWindowTextW(hwnd, title.as_ptr()) == 0
+        || GetWindowTextW(hwnd, observed.as_mut_ptr(), observed.len() as i32)
+            != (title.len() - 1) as i32
+        || observed != title
+    {
+        return Err("Native diagnostic title did not round-trip.");
+    }
     state.create_children(instance)?;
     state.set_fonts_and_colors(true)?;
     state.layout();
@@ -1105,30 +1181,49 @@ unsafe fn window_loop(state: &State) -> Result<(), &'static str> {
         if result == 0 {
             break;
         }
-        if msg.message == WM_KEYDOWN
-            && msg.wParam == VK_RETURN as usize
-            && GetKeyState(VK_CONTROL as i32) < 0
+        // Only this foreground top-level window and its own children.
+        // Capture last valid focus from ordinary messages, not other windows.
+        let focus = GetFocus();
+        if state.active() && state.owned_focus(focus) {
+            state.last_focus.set(focus);
+        }
+        if state.active()
+            && (msg.hwnd == hwnd || state.owned_focus(msg.hwnd))
+            && (focus == hwnd || state.owned_focus(focus))
+            && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)
         {
-            let is_editor = msg.hwnd == state.child(INPUT) || msg.hwnd == state.child(OUTPUT);
-            if is_editor || IsChild(hwnd, msg.hwnd) != 0 {
-                // Conservative: if the focused editor's IME is open, do not
-                // steal its Ctrl+Enter. Actual composition parity remains HOLD.
-                let ime = if is_editor {
-                    ImmGetContext(msg.hwnd)
-                } else {
-                    null_mut()
-                };
-                let open = if ime.is_null() {
-                    false
-                } else {
-                    let value = ImmGetOpenStatus(ime) != 0;
-                    ImmReleaseContext(msg.hwnd, ime);
-                    value
-                };
-                if !open {
-                    state.command(RUN);
-                    continue;
+            let alt_context = (msg.lParam & (1isize << 29)) != 0;
+            let repeated = (msg.lParam & (1isize << 30)) != 0;
+            let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+            let shift = GetKeyState(VK_SHIFT as i32) < 0;
+            let alt = GetKeyState(VK_MENU as i32) < 0;
+            // AltGr and ordinary system chords remain with Windows.
+            let chord = if alt == alt_context {
+                contract::shortcut(
+                    msg.wParam as u32, msg.message == WM_SYSKEYDOWN,
+                    alt_context, ctrl, shift, repeated,
+                )
+            } else {
+                None
+            };
+            let editor = if focus == hwnd { state.last_focus.get() } else { focus };
+            if let Some(chord) = chord.filter(|_| !state.ime_open(editor)) {
+                match chord {
+                    Shortcut::Input | Shortcut::Output => {
+                        let target = state.child(if chord == Shortcut::Input { INPUT } else { OUTPUT });
+                        if state.owned_focus(target) {
+                            SetFocus(target);
+                            if GetFocus() == target {
+                                state.last_focus.set(target);
+                            } else {
+                                state.status("Could not focus editor.");
+                            }
+                        }
+                    }
+                    Shortcut::Run => state.command(RUN),
+                    Shortcut::ConsumeRepeat => {}
                 }
+                continue;
             }
         }
         if IsDialogMessageW(hwnd, &msg) == 0 {
