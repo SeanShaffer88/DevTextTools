@@ -24,6 +24,7 @@ jobs:
       SOURCE_TREE: '25167787dfd2aa0a267d8f0be46861f9ef1c2031'
       RUST_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
       VERSION: '0.9.1'
+      DIAGNOSTIC_ONLY: 'true'
       MINGW_SHA256: 'e74df1e528fe6506646edb1c1b06de3e9a78fbb79b45dad6e284161bba4138fb'
       NSIS_SHA256: 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
     steps:
@@ -95,7 +96,40 @@ jobs:
           & rustup run $env:RUST_TOOLCHAIN rustc -vV | Set-Content "$stage/evidence/rust-version.txt"
           & rustup run $env:RUST_TOOLCHAIN cargo -V | Set-Content "$stage/evidence/cargo-version.txt"
           (Get-FileHash -LiteralPath @($gcc[0].FullName,$nsis.FullName,$seven) -Algorithm SHA256 | Select-Object Path,Hash | ConvertTo-Json) | Set-Content "$stage/evidence/tool-hashes.json"
+      - name: Diagnose exact windres resource compilation (no application build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $bin = $env:DTT_MINGW_BIN
+          $prefix = "$bin/x86_64-w64-mingw32-windres.exe"
+          $plain = "$bin/windres.exe"
+          $actual = (Get-Command x86_64-w64-mingw32-windres.exe -ErrorAction Stop).Source
+          if ($actual -ne $prefix) { throw "Unexpected resolved resource compiler $actual" }
+          & $prefix --version
+          if ($LASTEXITCODE -ne 0) { throw "Resource compiler cannot run" }
+          $manifest = (Get-Location).Path
+          $raw = "$manifest/assets/icon.ico"
+          $normalized = $raw.Replace('\','/')
+          if (-not (Test-Path $raw -PathType Leaf)) { throw "Actual source icon missing" }
+          foreach ($entry in @(@{name="raw";path=$raw},@{name="normalized";path=$normalized})) {
+            $rc = Join-Path $env:DTT_STAGE "$($entry.name).rc"
+            Set-Content -LiteralPath $rc -Value ('1 ICON "'+$entry.path+'"') -Encoding utf8NoBOM
+            foreach ($variant in @(@{name="prefixed";tool=$prefix},@{name="plain";tool=$plain})) {
+              if (-not (Test-Path $variant.tool -PathType Leaf)) { continue }
+              $out = Join-Path $env:DTT_STAGE "$($entry.name)-$($variant.name).o"
+              Write-Host "CASE $($entry.name)/$($variant.name): $(Get-Content $rc)"
+              & $variant.tool $rc -O coff -o $out 2>&1 | ForEach-Object { Write-Host $_ }
+              $exit = $LASTEXITCODE
+              Write-Host "CASE RESULT $($entry.name)/$($variant.name): exit=$exit output=$(Test-Path $out -PathType Leaf)"
+              if ($exit -eq 0 -and (Test-Path $out -PathType Leaf)) {
+                & "$bin/x86_64-w64-mingw32-objdump.exe" -h $out | Write-Host
+              }
+            }
+          }
+          Write-Host "Diagnostic only; no application build, packaging, or publication."
       - name: Build both exact GNU release executables once
+        if: env.DIAGNOSTIC_ONLY != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -107,6 +141,7 @@ jobs:
           git diff --exit-code
           git diff --cached --exit-code
       - name: Inspect exact PE files and package with existing NSIS recipe
+        if: env.DIAGNOSTIC_ONLY != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -176,6 +211,7 @@ jobs:
           } | ConvertTo-Json -Depth 8 | Set-Content "$stage/evidence/stage-receipt.json"
           Get-Content "$stage/evidence/stage-receipt.json"
       - name: Upload the three immutable candidate downloads
+        if: env.DIAGNOSTIC_ONLY != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: devtexttools-091-native-candidate
@@ -184,6 +220,7 @@ jobs:
           retention-days: 30
           compression-level: 0
       - name: Upload source/tool/PE/package receipts
+        if: env.DIAGNOSTIC_ONLY != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: devtexttools-091-stage-evidence
