@@ -1,0 +1,140 @@
+name: Stage DevTextTools 0.9.1 static font GUI (not a release)
+
+# One reviewed source-only candidate. No package, tag, or release step.
+on:
+  push:
+    branches: [stage/devtexttools-091-static-fonts-20261230]
+    paths: ['.github/workflows/stage-static-fonts-091.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devtexttools-091-static-fonts
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.repository == 'SeanShaffer88/DevTextTools' && github.ref == 'refs/heads/stage/devtexttools-091-static-fonts-20261230'
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env:
+      SOURCE_SHA: 'e3ff2c733ba80e54d183d4493553626f926c92a8'
+      SOURCE_TREE: 'b88cae0704131440df869e24eb312cb2757669d7'
+      BASE_SHA: 'e47ff8cef0a4dd129e4bb94168ecd35b55b0a0e1'
+      RUST_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
+      VERSION: '0.9.1'
+      SOURCE_CI_RUN: '52781888038'
+      SOURCE_CI_JOB: '163372608564'
+      MINGW_SHA256: 'e74df1e528fe6506646edb1c1b06de3e9a78fbb79b45dad6e284161bba4138fb'
+      GCC_SHA256: 'b7ec2c871c88a7ac6e5b91c2bcc48408d98a6b0befd37f4920a71258e10bd716'
+    steps:
+      - name: Check out exact previously CI-tested static font source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 'e3ff2c733ba80e54d183d4493553626f926c92a8'
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify source and provision prior pinned GNU static-CRT toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -ne $env:SOURCE_SHA -or (git rev-parse 'HEAD^{tree}') -ne $env:SOURCE_TREE -or (git rev-parse 'HEAD^') -ne $env:BASE_SHA) { throw "Wrong static font source" }
+          if (git status --porcelain) { throw "Source is not clean" }
+          if ((Get-Content .project-tier -Raw).Trim() -ne "t3") { throw "Unexpected project tier" }
+          if ((Get-Content .cargo/config.toml -Raw) -notmatch 'target-feature=\+crt-static') { throw "Static CRT setting missing" }
+          $stage = Join-Path $env:RUNNER_TEMP "devtexttools-091-static-fonts"
+          if (Test-Path $stage) { throw "Static font stage directory already exists" }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          New-Item -ItemType Directory -Path "$stage/artifact" | Out-Null
+          $seven = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $seven -PathType Leaf)) { throw "Runner 7-Zip missing" }
+          $archive = Join-Path $stage "mingw.7z"
+          curl.exe --fail --location --silent --show-error --proto "=https" --proto-redir "=https" --connect-timeout 15 --max-time 300 --output $archive "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-msvcrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64msvcrt-14.0.0-r3.7z"
+          if ((Get-Item $archive).Length -ne 111781404 -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:MINGW_SHA256) { throw "WinLibs identity mismatch" }
+          & $seven x $archive "-o$stage/mingw" -y | Out-Null
+          $gcc = @(Get-ChildItem "$stage/mingw" -Recurse -File -Filter x86_64-w64-mingw32-gcc.exe)
+          if ($gcc.Count -ne 1 -or (Get-FileHash $gcc[0].FullName -Algorithm SHA256).Hash -ne $env:GCC_SHA256) { throw "Prefixed GCC identity mismatch" }
+          $bin = $gcc[0].Directory.FullName
+          foreach ($name in @("gcc","windres","objdump","ar")) {
+            $prefixed = "$bin/x86_64-w64-mingw32-$name.exe"
+            if (-not (Test-Path $prefixed -PathType Leaf)) {
+              $plain = "$bin/$name.exe"
+              if (-not (Test-Path $plain -PathType Leaf)) { throw "Missing MinGW tool: $name" }
+              Copy-Item -LiteralPath $plain -Destination $prefixed
+              if ((Get-FileHash $plain -Algorithm SHA256).Hash -ne (Get-FileHash $prefixed -Algorithm SHA256).Hash) { throw "MinGW copy mismatch: $name" }
+            }
+          }
+          $gccVersion = & $gcc[0].FullName --version
+          if ($gccVersion[0] -notmatch '16\.2\.0') { throw "Wrong GCC version" }
+          $gccVersion | Set-Content "$stage/artifact/gcc-version.txt"
+          $bin >> $env:GITHUB_PATH
+          "DTT_STATIC_FONT_STAGE=$stage" >> $env:GITHUB_ENV
+          "DTT_MINGW_BIN=$bin" >> $env:GITHUB_ENV
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$($gcc[0].FullName)" >> $env:GITHUB_ENV
+          "CC_x86_64_pc_windows_gnu=$($gcc[0].FullName)" >> $env:GITHUB_ENV
+          "AR_x86_64_pc_windows_gnu=$bin/x86_64-w64-mingw32-ar.exe" >> $env:GITHUB_ENV
+          # rustup verifies the official distribution manifest component hashes.
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --target x86_64-pc-windows-gnu
+          & rustup run $env:RUST_TOOLCHAIN rustc -vV | Set-Content "$stage/artifact/rust-version.txt"
+          & rustup run $env:RUST_TOOLCHAIN cargo -V | Set-Content "$stage/artifact/cargo-version.txt"
+          if ((Get-Content "$stage/artifact/rust-version.txt" -Raw) -notmatch 'commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67') { throw "Rust compiler identity mismatch" }
+          $tools = @("$bin/x86_64-w64-mingw32-gcc.exe","$bin/x86_64-w64-mingw32-windres.exe","$bin/x86_64-w64-mingw32-objdump.exe","$bin/x86_64-w64-mingw32-ar.exe",$seven)
+          foreach ($name in @("rustc","cargo")) {
+            $tools += (& rustup which --toolchain $env:RUST_TOOLCHAIN $name).Trim()
+          }
+          @(Get-FileHash -LiteralPath $tools -Algorithm SHA256 | Select-Object @{n="name";e={Split-Path $_.Path -Leaf}},@{n="sha256";e={$_.Hash.ToLowerInvariant()}}) | ConvertTo-Json | Set-Content "$stage/artifact/tool-hashes.json"
+      - name: Build only the exact static font GUI and verify PE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $stage = $env:DTT_STATIC_FONT_STAGE
+          # Exact source CI passed its complete gate already. Build this distinct
+          # native test image only; no installer, CLI release build or repeated tests.
+          $meta = rustup run $env:RUST_TOOLCHAIN cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $pkg = @($meta.packages | Where-Object { $_.name -eq 'devtexttools' })
+          if ($pkg.Count -ne 1 -or $pkg[0].version -ne $env:VERSION -or @($pkg[0].features.PSObject.Properties.Name) -contains 'native-memory-diagnostics') { throw "Wrong normal static font package metadata" }
+          if ((Get-FileHash Cargo.lock -Algorithm SHA256).Hash -ne '36156e122171f477637cc100af4a1c25738c035859f3e963efdec757c6e56630' -or (Get-FileHash .cargo/config.toml -Algorithm SHA256).Hash -ne '80724c122c083c90312441604992bf265e4ed5abc4c9a76b6fe10bf1fb276189') { throw "Locked dependency or static CRT file changed" }
+          rustup run $env:RUST_TOOLCHAIN cargo build --release --locked --target x86_64-pc-windows-gnu --bin DevTextTools
+          git diff --exit-code
+          git diff --cached --exit-code
+          $bin = "target/x86_64-pc-windows-gnu/release/DevTextTools.exe"
+          $objdump = "$env:DTT_MINGW_BIN/x86_64-w64-mingw32-objdump.exe"
+          if (((& $objdump -f $bin) -join ' ') -notmatch 'pei-x86-64') { throw "Not x64 PE" }
+          $pe = & $objdump -p $bin
+          $pe | Set-Content "$stage/artifact/static-font-pe.txt"
+          $imports = @($pe | ForEach-Object { if ($_ -match 'DLL Name:\s*(\S+)') { $Matches[1] } })
+          if ($imports.Count -eq 0 -or ($imports -match '^(libgcc|libstdc\+\+|libwinpthread|libssp|libatomic|libgomp)')) { throw "Compiler-runtime import or unreadable imports" }
+          foreach ($dll in $imports) {
+            if ($dll -notmatch '^(api-ms-win-|ext-ms-win-)' -and -not (Test-Path "$env:SystemRoot/System32/$dll" -PathType Leaf)) { throw "Non-system import $dll" }
+          }
+          if (($pe -join "`n") -notmatch '(?im)^Subsystem\s+0*2\s+\(Windows GUI\)' -or ($pe -join "`n") -notmatch '(?im)Entry:\s+ID:\s+0x0*3\b' -or ($pe -join "`n") -notmatch '(?im)Entry:\s+ID:\s+0x0*e\b') { throw "GUI subsystem or icon resources missing" }
+          $name = "DevTextTools-0.9.1-x64-STATIC-FONT-CANDIDATE-NOT-RELEASE.exe"
+          $artifact = "$stage/artifact/$name"
+          Copy-Item -LiteralPath $bin -Destination $artifact
+          $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne (Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash) { throw "Artifact copy mismatch" }
+          "$hash  $name" | Set-Content "$stage/artifact/STATIC-FONT-SHA256.txt" -Encoding ascii
+          [ordered]@{
+            schema=1;qualification="hosted-static-font-gui-only";native_client_qualified=$false;release_eligible=$false
+            source_sha=$env:SOURCE_SHA;source_tree=$env:SOURCE_TREE;base_sha=$env:BASE_SHA;workflow_sha=$env:GITHUB_WORKFLOW_SHA
+            source_ci_run=$env:SOURCE_CI_RUN;source_ci_job=$env:SOURCE_CI_JOB;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;runner_os=$env:RUNNER_OS
+            image_os=$env:ImageOS;image_version=$env:ImageVersion;version=$env:VERSION
+            rust_toolchain=$env:RUST_TOOLCHAIN;mingw_archive_sha256=$env:MINGW_SHA256
+            target="x86_64-pc-windows-gnu";feature="normal-default";static_crt=$true
+            cargo_lock_sha256=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+            cargo_config_sha256=(Get-FileHash .cargo/config.toml -Algorithm SHA256).Hash.ToLowerInvariant()
+            executable=[ordered]@{name=$name;size=(Get-Item $artifact).Length;sha256=$hash;imports=$imports}
+            checks=@("GNU optimized GUI build","x64 GUI PE and static CRT import verification");source_ci_reused=$true;native_memory_qualified=$false
+          } | ConvertTo-Json -Depth 8 | Set-Content "$stage/artifact/static-font-receipt.json"
+          Get-Content "$stage/artifact/static-font-receipt.json"
+      - name: Upload distinct static font GUI with verification receipts only
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: devtexttools-091-static-fonts-not-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.DTT_STATIC_FONT_STAGE }}/artifact/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
