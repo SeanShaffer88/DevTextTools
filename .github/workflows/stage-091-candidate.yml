@@ -54,8 +54,16 @@ jobs:
           $gcc = @(Get-ChildItem "$stage/mingw" -Recurse -File -Filter x86_64-w64-mingw32-gcc.exe)
           if ($gcc.Count -ne 1) { throw "Expected one prefixed GCC" }
           $bin = $gcc[0].Directory.FullName
+          # Some WinLibs releases use plain names for binutils. Match the
+          # existing release recipe, using only this verified archive.
           foreach ($name in @("gcc","windres","objdump","ar")) {
-            if (-not (Test-Path "$bin/x86_64-w64-mingw32-$name.exe" -PathType Leaf)) { throw "Missing MinGW tool: $name" }
+            $prefixed = "$bin/x86_64-w64-mingw32-$name.exe"
+            if (-not (Test-Path $prefixed -PathType Leaf)) {
+              $plain = "$bin/$name.exe"
+              if (-not (Test-Path $plain -PathType Leaf)) { throw "Missing MinGW tool: $name" }
+              Copy-Item -LiteralPath $plain -Destination $prefixed
+              if ((Get-FileHash $plain -Algorithm SHA256).Hash -ne (Get-FileHash $prefixed -Algorithm SHA256).Hash) { throw "MinGW copy mismatch: $name" }
+            }
           }
           $gccVersion = & $gcc[0].FullName --version
           if ($gccVersion[0] -notmatch '16\.2\.0') { throw "Wrong GCC version" }
