@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 
 mod ui_layout;
 
+#[cfg(all(windows, feature = "native-memory-diagnostics"))]
+mod memory_diagnostics;
+
 type ToolCategory = (&'static str, Vec<(usize, &'static str)>);
 
 const GREEN: egui::Color32 = egui::Color32::from_rgb(98, 231, 156);
@@ -202,6 +205,8 @@ fn main() -> eframe::Result<()> {
     if !args.is_empty() {
         std::process::exit(cli(&args));
     }
+    #[cfg(all(windows, feature = "native-memory-diagnostics"))]
+    memory_diagnostics::mark(memory_diagnostics::Phase::GuiMainEntered);
     // Single instance for window launches: a second window would
     // race the first one's settings/session files (last save
     // wins). The guard is held until the window closes. CLI runs
@@ -237,13 +242,24 @@ fn main() -> eframe::Result<()> {
         viewport,
         ..Default::default()
     };
+    #[cfg(all(windows, feature = "native-memory-diagnostics"))]
+    memory_diagnostics::mark(memory_diagnostics::Phase::BeforeEframe);
     eframe::run_native(
         "DevTextTools",
         options,
         Box::new(|cc| {
+            #[cfg(all(windows, feature = "native-memory-diagnostics"))]
+            memory_diagnostics::mark(memory_diagnostics::Phase::AppCreatorEntered);
             configure_style(&cc.egui_ctx);
+            #[cfg(all(windows, feature = "native-memory-diagnostics"))]
+            memory_diagnostics::mark(memory_diagnostics::Phase::StyleConfigured);
             configure_fonts(&cc.egui_ctx);
-            Ok(Box::new(App::default()))
+            #[cfg(all(windows, feature = "native-memory-diagnostics"))]
+            memory_diagnostics::mark(memory_diagnostics::Phase::FontsConfigured);
+            let app = Box::new(App::default());
+            #[cfg(all(windows, feature = "native-memory-diagnostics"))]
+            memory_diagnostics::mark(memory_diagnostics::Phase::AppConstructed);
+            Ok(app)
         }),
     )
 }
@@ -2820,6 +2836,8 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(all(windows, feature = "native-memory-diagnostics"))]
+        let _first_update = memory_diagnostics::first_update();
         self.stash_tab();
         if !self.startup_geometry_checked {
             let (inner, outer, monitor, maximized, scale) = ctx.input(|i| {

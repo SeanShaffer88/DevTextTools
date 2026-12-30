@@ -21,6 +21,10 @@ path = "src/main.rs"
 name = "devtexttools-cli"
 path = "src/bin/devtexttools-cli.rs"
 
+# Non-release, synthetic-only phase measurements; never enable for packaging.
+[features]
+native-memory-diagnostics = []
+
 [dependencies]
 lopdf = "0.46"
 base64 = "0.22"
